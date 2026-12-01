@@ -113,9 +113,9 @@ const STANDARD_CATEGORY_FIELDS = {
     showEmployeeName: true, showVehicleType: false,
     labelName: "Employee Name", showPurpose: true,
   },
-  "Referrals & Deposits": {
+    "Referrals & Deposits": {
     showEmployeeName: true, showVehicleType: false,
-    labelName: "Referral / Depositor Name", showPurpose: true,
+    labelName: "Client Name", showPurpose: true,
   },
   "Products & Innovation": {
     showEmployeeName: true, showVehicleType: false,

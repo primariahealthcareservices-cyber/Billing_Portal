@@ -2,7 +2,7 @@
 import io
 from datetime import datetime, date
 from flask import Blueprint, request, jsonify, send_file
-from sqlalchemy import func, or_, and_
+from sqlalchemy import func, or_, and_, not_
 from flask_jwt_extended import get_jwt_identity
 
 from models import (
@@ -20,6 +20,11 @@ from excel_utils import (
 superadmin_bp = Blueprint("superadmin", __name__, url_prefix="/api/admin")
 
 SALARY_CAT = SALARY_CATEGORY
+CORPUS_CAT = "Corpus Fund"
+
+# Categories that Corporate posts ON BEHALF of another department
+# (exec_department = the department that actually owns the expense).
+POSTED_CATS = [SALARY_CAT, CORPUS_CAT]
 
 # Departments that also have a separate "ledger" table
 LEDGER_MODELS = {
@@ -70,23 +75,47 @@ def _parse_quarter_year(quarter, year):
     return start, end
 
 
+def _posted_for_other_dept_clause():
+    """
+    True for rows posted by Corporate on behalf of ANOTHER department
+    (department="Corporate", category in POSTED_CATS [Salary & Payrolls /
+    Corpus Fund], exec_department=<other dept>).
+    Explicit IS NOT NULL checks keep the NOT(...) below from hitting SQL NULL logic.
+    """
+    return and_(
+        FinanceEntry.department == "Corporate",
+        FinanceEntry.category.isnot(None),
+        FinanceEntry.category.in_(POSTED_CATS),
+        FinanceEntry.exec_department.isnot(None),
+        FinanceEntry.exec_department != "",
+        FinanceEntry.exec_department != "Corporate",
+    )
+
+
+# Backwards-compatible alias
+_salary_for_other_dept_clause = _posted_for_other_dept_clause
+
+
 def _dept_scope_filter(dept):
     """
     SQL filter selecting every FinanceEntry that belongs to a department.
 
-    Salary entries are usually posted by Corporate on behalf of another
-    department (department="Corporate", exec_department=<dept>), so for every
-    department except Corporate we must include those rows too. This is what
-    makes "Salary & Payrolls" show data for IT, IT Sales, PCM, Dental, etc.
+    - Corporate: only Corporate's own rows. Salary / Corpus Fund rows it posted
+      for OTHER departments are excluded (they belong to those departments).
+    - Any other department: its own rows PLUS salary / corpus fund rows
+      Corporate posted for it (exec_department == dept).
     """
     if dept == "Corporate":
-        return FinanceEntry.department == "Corporate"
+        return and_(
+            FinanceEntry.department == "Corporate",
+            not_(_posted_for_other_dept_clause()),
+        )
     return or_(
         FinanceEntry.department == dept,
         and_(
             FinanceEntry.department == "Corporate",
             FinanceEntry.exec_department == dept,
-            FinanceEntry.category == SALARY_CAT,
+            FinanceEntry.category.in_(POSTED_CATS),
         ),
     )
 
@@ -95,6 +124,8 @@ def _entry_dict(e):
     d = e.to_dict()
     if e.category == SALARY_CAT:
         d["_isSalary"] = True
+    if e.category == CORPUS_CAT:
+        d["_isCorpus"] = True
     return d
 
 
@@ -198,7 +229,9 @@ def overview():
             FinanceEntry.entry_type == entry_type
         )
         if department is not None:
-            query = query.filter(FinanceEntry.department == department)
+            # Same scope as the department's own dashboard, so salary / corpus
+            # fund posted by Corporate for IT counts under IT (not Corporate).
+            query = query.filter(_dept_scope_filter(department))
         if start_date: query = query.filter(FinanceEntry.entry_date >= start_date)
         if end_date: query = query.filter(FinanceEntry.entry_date <= end_date)
         return float(query.scalar())
@@ -237,8 +270,9 @@ def overview():
         if end_date: other_labs_query = other_labs_query.filter(CaredxLabEntry.entry_date <= end_date)
         other_labs_total = float(other_labs_query.scalar())
 
+        # Salary + Corpus Fund (own rows, or posted by Corporate for Caredx)
         salary_query = db.session.query(func.coalesce(func.sum(FinanceEntry.amount), 0)).filter(
-            FinanceEntry.category == SALARY_CAT,
+            FinanceEntry.category.in_(POSTED_CATS),
             or_(
                 FinanceEntry.department == "Caredx",
                 (FinanceEntry.department == "Corporate") & (FinanceEntry.exec_department == "Caredx")
@@ -314,13 +348,14 @@ def _get_ledger_dept_entries(dept):
     if per_page < 1: per_page = 1
     if per_page > 1000: per_page = 1000
 
-    wants_salary = (category == "") or (category == SALARY_CAT)
+    # Salary / Corpus Fund rows posted by Corporate for this dept
+    wants_posted = (category == "") or (category in POSTED_CATS)
 
     base_query = FinanceEntry.query.filter(
         FinanceEntry.department == dept,
         or_(FinanceEntry.category != "Ledger", FinanceEntry.category.is_(None)),
     )
-    if wants_salary:
+    if wants_posted:
         base_query = base_query.filter(
             or_(FinanceEntry.category != SALARY_CAT, FinanceEntry.category.is_(None))
         )
@@ -345,29 +380,31 @@ def _get_ledger_dept_entries(dept):
         FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()
     ).all()
 
-    salary_entries = []
-    if wants_salary:
-        salary_query = FinanceEntry.query.filter(
+    posted_entries = []
+    if wants_posted:
+        posted_query = FinanceEntry.query.filter(
             FinanceEntry.department == "Corporate",
             FinanceEntry.exec_department == dept,
-            FinanceEntry.category == SALARY_CAT,
+            FinanceEntry.category.in_(POSTED_CATS),
         )
-        if start_date: salary_query = salary_query.filter(FinanceEntry.entry_date >= start_date)
-        if end_date: salary_query = salary_query.filter(FinanceEntry.entry_date <= end_date)
+        if category:
+            posted_query = posted_query.filter(FinanceEntry.category == category)
+        if start_date: posted_query = posted_query.filter(FinanceEntry.entry_date >= start_date)
+        if end_date: posted_query = posted_query.filter(FinanceEntry.entry_date <= end_date)
         if search:
             like = f"%{search}%"
-            salary_query = salary_query.filter(
+            posted_query = posted_query.filter(
                 or_(
                     FinanceEntry.remarks.ilike(like),
                     FinanceEntry.employee_name.ilike(like),
                     FinanceEntry.category.ilike(like),
                 )
             )
-        salary_entries = salary_query.order_by(
+        posted_entries = posted_query.order_by(
             FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()
         ).all()
 
-    merged_finance = list(finance_entries) + list(salary_entries)
+    merged_finance = list(finance_entries) + list(posted_entries)
     merged_finance.sort(key=lambda e: (e.entry_date, e.id), reverse=True)
 
     include_ledger = (category == "") or (category == "Ledger")
@@ -420,13 +457,13 @@ def _get_ledger_dept_summary(dept):
     end_date = _parse_date(request.args.get("end_date"))
     category = (request.args.get("category") or "").strip()
 
-    wants_salary = (category == "") or (category == SALARY_CAT)
+    wants_posted = (category == "") or (category in POSTED_CATS)
 
     base_query = FinanceEntry.query.filter(
         FinanceEntry.department == dept,
         or_(FinanceEntry.category != "Ledger", FinanceEntry.category.is_(None)),
     )
-    if wants_salary:
+    if wants_posted:
         base_query = base_query.filter(
             or_(FinanceEntry.category != SALARY_CAT, FinanceEntry.category.is_(None))
         )
@@ -435,16 +472,18 @@ def _get_ledger_dept_summary(dept):
     if category: base_query = base_query.filter(FinanceEntry.category == category)
     finance_entries = base_query.all()
 
-    salary_entries = []
-    if wants_salary:
-        salary_query = FinanceEntry.query.filter(
+    posted_entries = []
+    if wants_posted:
+        posted_query = FinanceEntry.query.filter(
             FinanceEntry.department == "Corporate",
             FinanceEntry.exec_department == dept,
-            FinanceEntry.category == SALARY_CAT,
+            FinanceEntry.category.in_(POSTED_CATS),
         )
-        if start_date: salary_query = salary_query.filter(FinanceEntry.entry_date >= start_date)
-        if end_date: salary_query = salary_query.filter(FinanceEntry.entry_date <= end_date)
-        salary_entries = salary_query.all()
+        if category:
+            posted_query = posted_query.filter(FinanceEntry.category == category)
+        if start_date: posted_query = posted_query.filter(FinanceEntry.entry_date >= start_date)
+        if end_date: posted_query = posted_query.filter(FinanceEntry.entry_date <= end_date)
+        posted_entries = posted_query.all()
 
     include_ledger = (category == "") or (category == "Ledger")
     ledger_entries = []
@@ -455,7 +494,7 @@ def _get_ledger_dept_summary(dept):
         ledger_entries = ledger_query.all()
 
     all_items = []
-    for fe in list(finance_entries) + list(salary_entries):
+    for fe in list(finance_entries) + list(posted_entries):
         all_items.append({
             "entry_date": fe.entry_date, "entry_type": fe.entry_type,
             "category": fe.category, "amount": float(fe.amount),
@@ -582,20 +621,20 @@ def _get_caredx_entries_and_summary(for_summary=False):
         ).all()
 
         salary_items = []
-        if category == "" or category == SALARY_CAT or category == "Corpus Fund":
+        if category == "" or category in POSTED_CATS:
             salary_query = FinanceEntry.query.filter(
                 or_(
                     (FinanceEntry.department == "Caredx")
-                    & FinanceEntry.category.in_([SALARY_CAT, "Corpus Fund"]),
+                    & FinanceEntry.category.in_(POSTED_CATS),
                     (FinanceEntry.department == "Corporate")
                     & (FinanceEntry.exec_department == "Caredx")
-                    & (FinanceEntry.category == SALARY_CAT),
+                    & FinanceEntry.category.in_(POSTED_CATS),
                 )
             )
             if category == SALARY_CAT:
                 salary_query = salary_query.filter(FinanceEntry.category == SALARY_CAT)
-            elif category == "Corpus Fund":
-                salary_query = salary_query.filter(FinanceEntry.category == "Corpus Fund")
+            elif category == CORPUS_CAT:
+                salary_query = salary_query.filter(FinanceEntry.category == CORPUS_CAT)
             if start_date: salary_query = salary_query.filter(FinanceEntry.entry_date >= start_date)
             if end_date: salary_query = salary_query.filter(FinanceEntry.entry_date <= end_date)
             if search:
@@ -608,7 +647,7 @@ def _get_caredx_entries_and_summary(for_summary=False):
             ).all()
 
             for s in salary_entries:
-                is_corpus = (s.category == "Corpus Fund")
+                is_corpus = (s.category == CORPUS_CAT)
                 if is_corpus:
                     row_remarks = f"Corpus Fund for {dept_label(s.exec_department or 'Caredx')} - {s.remarks or ''}"
                 else:
@@ -771,17 +810,19 @@ def dept_entries(dept):
     if per_page < 1: per_page = 1
     if per_page > 1000: per_page = 1000
 
-    # ✅ includes Corporate-posted salary rows whose exec_department == dept
+    # Includes Corporate-posted salary / corpus fund rows whose
+    # exec_department == dept, and (for Corporate) excludes those posted
+    # for other departments.
     q = FinanceEntry.query.filter(_dept_scope_filter(dept))
     if start_date: q = q.filter(FinanceEntry.entry_date >= start_date)
     if end_date: q = q.filter(FinanceEntry.entry_date <= end_date)
     if category: q = q.filter(FinanceEntry.category == category)
     if revenue_type:
-        # revenue_type doesn't apply to salary rows, so keep them visible
+        # revenue_type doesn't apply to salary / corpus rows, so keep them visible
         q = q.filter(
             or_(
                 FinanceEntry.revenue_type == revenue_type,
-                FinanceEntry.category == SALARY_CAT,
+                FinanceEntry.category.in_(POSTED_CATS),
             )
         )
     if search:
@@ -838,7 +879,7 @@ def dept_summary(dept):
         q = q.filter(
             or_(
                 FinanceEntry.revenue_type == revenue_type,
-                FinanceEntry.category == SALARY_CAT,
+                FinanceEntry.category.in_(POSTED_CATS),
             )
         )
     entries = q.all()
@@ -848,7 +889,7 @@ def dept_summary(dept):
         "category": e.category, "amount": float(e.amount),
     } for e in entries]
 
-    total_corpus = sum(float(e.amount) for e in entries if e.category == "Corpus Fund")
+    total_corpus = sum(float(e.amount) for e in entries if e.category == CORPUS_CAT)
     payload = _summarize_items(dept, items, extra={"total_corpus_fund": total_corpus})
     return jsonify(payload), 200
 
@@ -879,7 +920,7 @@ def export_dept(dept):
             q = q.filter(
                 or_(
                     FinanceEntry.revenue_type == revenue_type,
-                    FinanceEntry.category == SALARY_CAT,
+                    FinanceEntry.category.in_(POSTED_CATS),
                 )
             )
         entries = q.order_by(FinanceEntry.entry_date.desc()).all()

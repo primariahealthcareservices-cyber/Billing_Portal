@@ -3,6 +3,7 @@ import React from "react";
 import { Eye, Pencil, Trash2 } from "lucide-react";
 
 const SALARY_CAT = "Salary & Payrolls";
+const REFERRAL_CAT = "Referrals & Deposits";
 
 const formatCurrency = (value) => {
   const n = Number(value || 0);
@@ -25,6 +26,18 @@ export const isCorpusEntry = (entry) => {
   if (entry._isCorpus) return true;
   const cat = (entry.category || "").toString().toLowerCase();
   return cat.includes("corpus");
+};
+
+// Client name shown in the table.
+// "Referrals & Deposits" entries save the name in employee_name
+// (the form's "Client Name" field), so fall back to it for that category.
+export const getClientName = (entry) => {
+  if (!entry) return "—";
+  if (entry.client_name) return entry.client_name;
+  if (entry.category === REFERRAL_CAT && entry.employee_name) {
+    return entry.employee_name;
+  }
+  return "—";
 };
 
 const paymentBadgeStyle = {
@@ -65,6 +78,7 @@ export default function FinanceTable({
   showEmployeeName = true,
   showClientName = true,
   currentDepartment,
+  administrationView = false,
 }) {
   if (!entries.length) {
     return <div className="card empty-state">No entries found.</div>;
@@ -75,7 +89,27 @@ export default function FinanceTable({
   // -----------------------------------------------------------------------
   // Header
   // -----------------------------------------------------------------------
+  // Office Administration uses one consistent transaction layout,
+  // including when the selected records contain salary entries.
+  const isAdministrationView =
+    administrationView || currentDepartment === "Adminstrationfunctionalunit";
+
   const renderHeader = () => {
+    if (isAdministrationView) {
+      return (
+        <tr>
+          <th>Date</th>
+          <th>Type</th>
+          <th>Category</th>
+          <th>Employee Name</th>
+          <th className="text-right">Amount</th>
+          <th>Payment Type</th>
+          <th>Remarks</th>
+          <th className="text-right">Actions</th>
+        </tr>
+      );
+    }
+
     if (hasSalary) {
       // Salary-aware superset header (works for mixed or salary-only views)
       return (
@@ -122,6 +156,7 @@ export default function FinanceTable({
     const typeVal = entry.entry_type || (salary ? "Expenses" : "");
     const categoryVal = salary ? SALARY_CAT : entry.category || "—";
     const empName = entry.employee_name || entry.generated_by || "—";
+    const clientVal = getClientName(entry);
     const execDept = entry.exec_department || currentDepartment || "—";
     const salaryAmt = salary ? entry.salary_amount : null;
     const allowanceAmt = salary ? entry.allowance_amount : null;
@@ -162,7 +197,7 @@ export default function FinanceTable({
       </td>
     );
 
-    if (hasSalary) {
+    if (hasSalary && !isAdministrationView) {
       return (
         <tr key={entry.id ?? `row-${idx}`}>
           <td style={{ whiteSpace: "nowrap" }}>{dateVal}</td>
@@ -180,7 +215,7 @@ export default function FinanceTable({
           <td className="text-right">
             {salary && allowanceAmt != null ? formatCurrency(allowanceAmt) : "—"}
           </td>
-          {showClientName && <td>{entry.client_name || "—"}</td>}
+          {showClientName && <td>{clientVal}</td>}
           <td
             style={{
               maxWidth: 260,
@@ -203,7 +238,7 @@ export default function FinanceTable({
         <td>{typeVal}</td>
         <td>{categoryVal}</td>
         {showEmployeeName && <td>{empName}</td>}
-        {showClientName && <td>{entry.client_name || "—"}</td>}
+        {showClientName && <td>{clientVal}</td>}
         <td className="text-right" style={{ fontWeight: 600 }}>
           {formatCurrency(entry.amount)}
         </td>

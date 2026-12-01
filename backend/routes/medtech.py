@@ -360,9 +360,16 @@ def list_entries():
     start_date = _parse_date(request.args.get("start_date"))
     end_date = _parse_date(request.args.get("end_date"))
     entry_type = request.args.get("entry_type")
-    category = request.args.get("category")
+    category = (request.args.get("category") or "").strip()
     search = request.args.get("search")
-    include_ledger = (category == "Ledger" or category is None)
+    include_ledger = (category == "Ledger" or category == "")
+
+    # Corporate-pushed salary rows belong ONLY to "All Categories"
+    # (no category selected) or the "Salary & Payrolls" category.
+    # They are Expenses, so they are also hidden for Income/Capital filters.
+    wants_salary = (category == "") or (category == SALARY_CATEGORY)
+    if entry_type and entry_type != "Expenses":
+        wants_salary = False
 
     finance_query = FinanceEntry.query.filter_by(department=DEPARTMENT)
     if category and category != "Ledger":
@@ -384,17 +391,19 @@ def list_entries():
         )
     finance_entries = finance_query.order_by(FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()).all()
 
-    # ✅ Salary rows (Corporate → MedTech)
-    salary_q = _salary_query()
-    if start_date: salary_q = salary_q.filter(FinanceEntry.entry_date >= start_date)
-    if end_date: salary_q = salary_q.filter(FinanceEntry.entry_date <= end_date)
-    if search:
-        like = f"%{search}%"
-        salary_q = salary_q.filter(
-            (FinanceEntry.employee_name.ilike(like)) |
-            (FinanceEntry.remarks.ilike(like))
-        )
-    salary_entries = salary_q.order_by(FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()).all()
+    # Salary rows (Corporate -> MedTech): only when All Categories or Salary & Payrolls
+    salary_entries = []
+    if wants_salary:
+        salary_q = _salary_query()
+        if start_date: salary_q = salary_q.filter(FinanceEntry.entry_date >= start_date)
+        if end_date: salary_q = salary_q.filter(FinanceEntry.entry_date <= end_date)
+        if search:
+            like = f"%{search}%"
+            salary_q = salary_q.filter(
+                (FinanceEntry.employee_name.ilike(like)) |
+                (FinanceEntry.remarks.ilike(like))
+            )
+        salary_entries = salary_q.order_by(FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()).all()
 
     ledger_entries = []
     if include_ledger:
@@ -688,7 +697,7 @@ def finance_summary():
     if end_date: query = query.filter(FinanceEntry.entry_date <= end_date)
     finance_entries = list(query.all())
 
-    # ✅ Salary rows
+    # Salary rows
     salary_q = _salary_query()
     if start_date: salary_q = salary_q.filter(FinanceEntry.entry_date >= start_date)
     if end_date: salary_q = salary_q.filter(FinanceEntry.entry_date <= end_date)

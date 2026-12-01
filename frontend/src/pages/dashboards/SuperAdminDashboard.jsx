@@ -65,6 +65,9 @@ const SUB_DEPT_TO_MAIN = {
 
 const SALARY_LABEL = "Salary & Payrolls";
 
+// Internal key for the Office Administration department
+const ADMIN_DEPT_KEY = "Adminstrationfunctionalunit";
+
 // Display names for internal department keys (used for the "Exec Dept" column)
 const DEPT_LABELS = {
   Corporate: "Corporate Management",
@@ -661,7 +664,15 @@ export default function SuperAdminDashboard() {
   const categoryPanelOptions = React.useMemo(() => STANDARD_CATEGORIES, []);
 
   const isCorporateView = activeDept === "Corporate";
+  const isAdminView = activeDept === ADMIN_DEPT_KEY;
   const isSalaryCategory = selectedCategory === SALARY_LABEL;
+
+  // ✅ Employee Name instead of Client Name for:
+  //    - Salary & Payrolls category (any department)
+  //    - Office Administration (always)
+  const showEmployeeNameCol = isSalaryCategory || isAdminView;
+  const showClientNameCol = !isSalaryCategory && !isAdminView;
+
   const showCapitalButton = isCorporateView;
   const showClearButton = isCorporateView;
   const showCorpusFundButton = activeDept !== "overview" && activeDept !== "SalesEnterprise";
@@ -1440,10 +1451,10 @@ export default function SuperAdminDashboard() {
                   <FinanceTable
                     entries={filteredDeptEntries.map(withExecLabel)}
                     currentDepartment={activeDept}
-                    // ✅ Salary & Payrolls: hide Client Name, show Employee Name
-                    showEmployeeName={isSalaryCategory}
-                    showClientName={!isSalaryCategory}
-                    hideClientName={isSalaryCategory}
+                    // Office Administration always displays Employee Name instead of Client Name.
+                    administrationView={isAdminView}
+                    showEmployeeName={showEmployeeNameCol}
+                    showClientName={showClientNameCol}
                     onView={(entry) => setViewEntry({ type: "finance", data: entry })}
                   />
                 )}
