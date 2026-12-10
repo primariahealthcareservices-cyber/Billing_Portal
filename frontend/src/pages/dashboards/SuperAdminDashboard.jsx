@@ -4,7 +4,7 @@ import toast from "react-hot-toast";
 import {
   Users, TrendingUp, TrendingDown, Wallet,
   Search, Upload, Download, RotateCcw, Eye,
-  Landmark,
+  Landmark, // Building2 removed from here as it's no longer used in this file
 } from "lucide-react";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
@@ -20,7 +20,11 @@ import ThreeDChart from "../../components/ThreeDChart.jsx";
 import RemarkCell, { remarkCellStyle } from "../../components/RemarkCell.jsx";
 import api from "../../api/axios.js";
 import TodoListPage from "./TodoListPage";
+import SuperAdminApartments from "./SuperAdminApartments";
 
+// ... (Keep all your constants and helpers exactly as they are: DEPARTMENTS_CONFIG, SUB_DEPARTMENTS, SUB_DEPT_TO_MAIN, etc.) ...
+
+// ===================== CONSTANTS =====================
 const DEPARTMENTS_CONFIG = [
   { label: "Overview", value: "overview" },
   { label: "Corporate Management", value: "Corporate" },
@@ -37,17 +41,8 @@ const DEPARTMENTS_CONFIG = [
 ];
 
 const SUB_DEPARTMENTS = [
-  "All",
-  "Corporate Management",
-  "Office Administration",
-  "CareDx",
-  "Dental",
-  "Everglades",
-  "IT Development",
-  "IT Sales",
-  "MedTech",
-  "PCM",
-  "Research Development",
+  "All", "Corporate Management", "Office Administration", "CareDx", "Dental",
+  "Everglades", "IT Development", "IT Sales", "MedTech", "PCM", "Research Development",
 ];
 
 const SUB_DEPT_TO_MAIN = {
@@ -64,11 +59,9 @@ const SUB_DEPT_TO_MAIN = {
 };
 
 const SALARY_LABEL = "Salary & Payrolls";
-
-// Internal key for the Office Administration department
 const ADMIN_DEPT_KEY = "Adminstrationfunctionalunit";
+const CORPUS_FUND_LABEL = "Corpus Fund";
 
-// Display names for internal department keys (used for the "Exec Dept" column)
 const DEPT_LABELS = {
   Corporate: "Corporate Management",
   Adminstrationfunctionalunit: "Office Administration",
@@ -83,30 +76,30 @@ const DEPT_LABELS = {
   SalesEnterprise: "Sales Enterprise",
 };
 
-// Replace the raw exec_department key with its friendly label (display only)
-const withExecLabel = (e) => {
-  if (!e || !e.exec_department) return e;
-  return {
-    ...e,
-    exec_department: e.exec_department_label || DEPT_LABELS[e.exec_department] || e.exec_department,
-  };
-};
-
 const STANDARD_CATEGORIES = [
-  SALARY_LABEL,
-  "Referrals & Deposits",
-  "Products & Innovation",
-  "General Operations",
-  "Camps & Events",
-  "Marketing & Promos",
-  "Travel & Hospitality",
-  "Miscellaneous",
+  SALARY_LABEL, "Referrals & Deposits", "Products & Innovation",
+  "General Operations", "Camps & Events", "Marketing & Promos",
+  "Travel & Hospitality", "Miscellaneous",
 ];
 
-const CORPUS_FUND_LABEL = "Corpus Fund";
+const KPI_DISPLAY_NAMES = {
+  revenue_growth: "Revenue Growth Rate",
+  win_rate: "Win Rate",
+  stage_conversion: "Stage Conversion Rate",
+  pipeline_coverage: "Pipeline Coverage",
+  sales_cycle_length: "Sales Cycle Length",
+  cac: "Customer Acquisition Cost (CAC)",
+  rep_productivity: "Rep Productivity",
+  ramp_time: "Ramp Time",
+  lead_response_time: "Lead Response Time",
+  nrr: "Net Revenue Retention (NRR)",
+  quota_attainment: "Quota Attainment",
+  forecast_accuracy: "Forecast Accuracy"
+};
+const KPI_KEYS = Object.keys(KPI_DISPLAY_NAMES);
+const PIE_COLORS = ["#2f5dd4", "#16a34a", "#d97706", "#8b5cf6", "#dc2626", "#0ea5e9", "#8b5cf6"];
 
-const normalizeCat = (s) =>
-  (s ?? "").toString().toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+const CATEGORY_FETCH_LIMIT = 1000;
 
 const CATEGORY_ALIASES = {
   "Salary & Payrolls": ["salary", "salaries", "payroll", "payrolls", "wage", "wages", "staff cost", "stipend"],
@@ -119,12 +112,72 @@ const CATEGORY_ALIASES = {
   "Miscellaneous": ["miscellaneous", "misc", "other", "others"],
 };
 
+const categoryBtnStyle = {
+  padding: "10px 20px", borderRadius: 22, fontSize: 13, fontWeight: 500, minHeight: 42,
+  display: "inline-flex", alignItems: "center", justifyContent: "center",
+  textAlign: "center", lineHeight: 1.2, whiteSpace: "normal", wordBreak: "break-word",
+  border: "1px solid #d1d5db", background: "#ffffff", transition: "all 0.15s ease", cursor: "pointer",
+};
+
+const categoryBtnActiveStyle = {
+  ...categoryBtnStyle,
+  background: "#2f5dd4", border: "1px solid #2f5dd4", color: "#ffffff", fontWeight: 600,
+};
+
+// ===================== HELPERS =====================
+const formatCurrency = (value) =>
+  new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value || 0);
+
+const fmtLocalDate = (d) => {
+  const yy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
+};
+
+const firstOfMonth = () => {
+  const d = new Date(); d.setMonth(d.getMonth() - 3);
+  return fmtLocalDate(new Date(d.getFullYear(), d.getMonth(), 1));
+};
+
+const todayStr = () => fmtLocalDate(new Date());
+
+const computeDateRangeFromQuarter = (quarter, year) => {
+  const y = parseInt(year, 10);
+  if (isNaN(y)) return null;
+  const q = quarter === "" ? null : parseInt(quarter, 10);
+  let start, end;
+  if (q === null) { start = new Date(y, 0, 1); end = new Date(y, 11, 31); }
+  else if (q === 1) { start = new Date(y, 0, 1); end = new Date(y, 2, 31); }
+  else if (q === 2) { start = new Date(y, 3, 1); end = new Date(y, 5, 30); }
+  else if (q === 3) { start = new Date(y, 6, 1); end = new Date(y, 8, 30); }
+  else if (q === 4) { start = new Date(y, 9, 1); end = new Date(y, 11, 31); }
+  else return null;
+  return { start: fmtLocalDate(start), end: fmtLocalDate(end) };
+};
+
+const getMonthNumber = (monthName) => {
+  const months = {
+    January: 1, February: 2, March: 3, April: 4, May: 5, June: 6,
+    July: 7, August: 8, September: 9, October: 10, November: 11, December: 12
+  };
+  return months[monthName] || 0;
+};
+
+const average = (arr) => {
+  const filtered = arr.filter(v => v !== null && v !== undefined && !isNaN(parseFloat(v)));
+  if (filtered.length === 0) return null;
+  const sum = filtered.reduce((a, b) => a + parseFloat(b), 0);
+  return sum / filtered.length;
+};
+
+const normalizeCat = (s) =>
+  (s ?? "").toString().toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+
 const isCorpusEntry = (e) => {
   if (!e) return false;
   if (e._isCorpus) return true;
-  const catText = normalizeCat(
-    e.category ?? e.expense_category ?? e.expense_type ?? e.entry_type ?? e.type ?? ""
-  );
+  const catText = normalizeCat(e.category ?? e.expense_category ?? e.expense_type ?? e.entry_type ?? e.type ?? "");
   if (catText.includes("corpus")) return true;
   if (/^corpus fund for /i.test((e.remarks || "").toString())) return true;
   return false;
@@ -158,11 +211,7 @@ const getEntryCategory = (e) => {
 
 const getEntryKind = (entry) => {
   if (!entry) return null;
-  const raw = (
-    entry.entry_type ?? entry.type ?? entry.transaction_type ??
-    entry.kind ?? entry.flow ?? ""
-  ).toString().trim().toLowerCase();
-
+  const raw = (entry.entry_type ?? entry.type ?? entry.transaction_type ?? entry.kind ?? entry.flow ?? "").toString().trim().toLowerCase();
   if (!raw) {
     const amt = Number(entry.amount ?? entry.total_amount_paid ?? 0);
     if (!Number.isNaN(amt) && amt !== 0) return amt < 0 ? "expenses" : "income";
@@ -187,6 +236,26 @@ const entryMatchesCategory = (e, selected) => {
   return false;
 };
 
+const matchesDataView = (entry, view) => {
+  if (view === "all") return true;
+  const kind = getEntryKind(entry);
+  if (!kind) return false;
+  return kind === view;
+};
+
+const entryAmount = (e) => {
+  const v = Number(e?.amount ?? e?.total_amount_paid ?? e?.net_salary ?? 0);
+  return Number.isNaN(v) ? 0 : Math.abs(v);
+};
+
+const withExecLabel = (e) => {
+  if (!e || !e.exec_department) return e;
+  return {
+    ...e,
+    exec_department: e.exec_department_label || DEPT_LABELS[e.exec_department] || e.exec_department,
+  };
+};
+
 const SALARY_KEYS = [
   "salaries", "salary_entries", "salary_expenses", "payroll", "payrolls",
   "payroll_entries", "salary_payments", "staff_salaries",
@@ -197,8 +266,7 @@ const normalizeSalary = (s) => ({
   _isSalary: true,
   category: SALARY_LABEL,
   amount: s.amount ?? s.net_salary ?? s.total_salary ?? s.salary ?? s.net_pay ?? s.total_amount_paid ?? 0,
-  expense_date:
-    s.expense_date || s.entry_date || s.payment_date || s.salary_date || s.paid_on || s.date || s.month || "",
+  expense_date: s.expense_date || s.entry_date || s.payment_date || s.salary_date || s.paid_on || s.date || s.month || "",
 });
 
 const extractSalaries = (data) => {
@@ -229,94 +297,6 @@ const mergeCaredxExpenses = (...lists) => {
   return merged;
 };
 
-const entryAmount = (e) => {
-  const v = Number(e?.amount ?? e?.total_amount_paid ?? e?.net_salary ?? 0);
-  return Number.isNaN(v) ? 0 : Math.abs(v);
-};
-
-const matchesDataView = (entry, view) => {
-  if (view === "all") return true;
-  const kind = getEntryKind(entry);
-  if (!kind) return false;
-  return kind === view;
-};
-
-const categoryBtnStyle = {
-  padding: "10px 20px", borderRadius: 22, fontSize: 13, fontWeight: 500, minHeight: 42,
-  display: "inline-flex", alignItems: "center", justifyContent: "center",
-  textAlign: "center", lineHeight: 1.2, whiteSpace: "normal", wordBreak: "break-word",
-  border: "1px solid #d1d5db", background: "#ffffff", transition: "all 0.15s ease", cursor: "pointer",
-};
-
-const categoryBtnActiveStyle = {
-  ...categoryBtnStyle,
-  background: "#2f5dd4", border: "1px solid #2f5dd4", color: "#ffffff", fontWeight: 600,
-};
-
-const KPI_DISPLAY_NAMES = {
-  revenue_growth: "Revenue Growth Rate",
-  win_rate: "Win Rate",
-  stage_conversion: "Stage Conversion Rate",
-  pipeline_coverage: "Pipeline Coverage",
-  sales_cycle_length: "Sales Cycle Length",
-  cac: "Customer Acquisition Cost (CAC)",
-  rep_productivity: "Rep Productivity",
-  ramp_time: "Ramp Time",
-  lead_response_time: "Lead Response Time",
-  nrr: "Net Revenue Retention (NRR)",
-  quota_attainment: "Quota Attainment",
-  forecast_accuracy: "Forecast Accuracy"
-};
-const KPI_KEYS = Object.keys(KPI_DISPLAY_NAMES);
-const PIE_COLORS = ["#2f5dd4", "#16a34a", "#d97706", "#8b5cf6", "#dc2626", "#0ea5e9", "#8b5cf6"];
-
-const formatCurrency = (value) =>
-  new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value || 0);
-
-const fmtLocalDate = (d) => {
-  const yy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yy}-${mm}-${dd}`;
-};
-
-const firstOfMonth = () => {
-  const d = new Date(); d.setMonth(d.getMonth() - 3);
-  return fmtLocalDate(new Date(d.getFullYear(), d.getMonth(), 1));
-};
-const todayStr = () => fmtLocalDate(new Date());
-
-const computeDateRangeFromQuarter = (quarter, year) => {
-  const y = parseInt(year, 10);
-  if (isNaN(y)) return null;
-  const q = quarter === "" ? null : parseInt(quarter, 10);
-  let start, end;
-  if (q === null) { start = new Date(y, 0, 1); end = new Date(y, 11, 31); }
-  else if (q === 1) { start = new Date(y, 0, 1); end = new Date(y, 2, 31); }
-  else if (q === 2) { start = new Date(y, 3, 1); end = new Date(y, 5, 30); }
-  else if (q === 3) { start = new Date(y, 6, 1); end = new Date(y, 8, 30); }
-  else if (q === 4) { start = new Date(y, 9, 1); end = new Date(y, 11, 31); }
-  else return null;
-  return { start: fmtLocalDate(start), end: fmtLocalDate(end) };
-};
-
-const getMonthNumber = (monthName) => {
-  const months = {
-    January: 1, February: 2, March: 3, April: 4, May: 5, June: 6,
-    July: 7, August: 8, September: 9, October: 10, November: 11, December: 12
-  };
-  return months[monthName] || 0;
-};
-
-const average = (arr) => {
-  const filtered = arr.filter(v => v !== null && v !== undefined && !isNaN(parseFloat(v)));
-  if (filtered.length === 0) return null;
-  const sum = filtered.reduce((a, b) => a + parseFloat(b), 0);
-  return sum / filtered.length;
-};
-
-const CATEGORY_FETCH_LIMIT = 1000;
-
 const getPaymentBadgeStyle = (paymentType) => {
   switch (paymentType) {
     case "UPI": return { backgroundColor: "#e0e7ff", color: "#3730a3" };
@@ -336,6 +316,8 @@ const renderPaymentBadge = (paymentType) => {
   return <span style={{ ...paymentBadgeStyle, ...palette }}>{paymentType}</span>;
 };
 
+
+// ===================== MAIN COMPONENT =====================
 export default function SuperAdminDashboard() {
   const [overview, setOverview] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -388,78 +370,10 @@ export default function SuperAdminDashboard() {
   const [showCopperBook, setShowCopperBook] = useState(false);
   const [showTodo, setShowTodo] = useState(false);
 
-  useEffect(() => {
-    if (activeDept !== "SalesEnterprise") return;
-    if (!selectedYear) return;
-    const year = parseInt(selectedYear, 10);
-    let start, end;
-    if (selectedQuarter === "") { start = new Date(year, 0, 1); end = new Date(year, 11, 31); }
-    else {
-      const q = parseInt(selectedQuarter, 10);
-      if (q === 1) { start = new Date(year, 0, 1); end = new Date(year, 2, 31); }
-      else if (q === 2) { start = new Date(year, 3, 1); end = new Date(year, 5, 30); }
-      else if (q === 3) { start = new Date(year, 6, 1); end = new Date(year, 8, 30); }
-      else if (q === 4) { start = new Date(year, 9, 1); end = new Date(year, 11, 31); }
-      else return;
-    }
-    if (start && end) { setStartDate(fmtLocalDate(start)); setEndDate(fmtLocalDate(end)); }
-  }, [selectedQuarter, selectedYear, activeDept]);
+  // State for navigating to the Apartments page
+  const [showApartmentsPage, setShowApartmentsPage] = useState(false);
 
-  useEffect(() => {
-    if (activeDept !== "SalesEnterprise") return;
-    if (!selectedYear) {
-      setSalesKpis([]); setSalesAggregated({ averages: {}, monthlyData: [] });
-      setSalesSelectedDept(null); setDeptSummary(null); return;
-    }
-    const mainDept = SUB_DEPT_TO_MAIN[selectedSubDept];
-    if (mainDept) setSalesSelectedDept(mainDept); else setSalesSelectedDept(null);
-
-    const fetchKpis = async () => {
-      setSalesKpisLoading(true);
-      try {
-        const params = { year: parseInt(selectedYear, 10) };
-        if (selectedSubDept !== "All") params.department = selectedSubDept;
-        if (selectedQuarter) params.quarter = `Q${selectedQuarter}`;
-        const res = await api.get("/salesenterprise/kpis", { params });
-        const records = res.data.kpis || [];
-        setSalesKpis(records);
-        const monthMap = {};
-        records.forEach(record => {
-          const month = record.month || "January";
-          if (!monthMap[month]) monthMap[month] = [];
-          monthMap[month].push(record);
-        });
-        const monthlyData = Object.keys(monthMap).map(month => {
-          const recordsForMonth = monthMap[month];
-          const entry = { month };
-          KPI_KEYS.forEach(key => {
-            const values = recordsForMonth.map(r => parseFloat(r[key])).filter(v => !isNaN(v));
-            entry[key] = values.length > 0 ? average(values) : null;
-          });
-          return entry;
-        });
-        monthlyData.sort((a, b) => getMonthNumber(a.month) - getMonthNumber(b.month));
-        const overallAverages = {};
-        KPI_KEYS.forEach(key => {
-          const allValues = records.map(r => parseFloat(r[key])).filter(v => !isNaN(v));
-          overallAverages[key] = allValues.length > 0 ? average(allValues) : null;
-        });
-        setSalesAggregated({ averages: overallAverages, monthlyData });
-      } catch (err) {
-        toast.error("Failed to load KPIs for the selected sub‑department.");
-        setSalesKpis([]); setSalesAggregated({ averages: {}, monthlyData: [] });
-      } finally { setSalesKpisLoading(false); }
-    };
-    fetchKpis();
-  }, [activeDept, selectedSubDept, selectedYear, selectedQuarter]);
-
-  useEffect(() => {
-    if (activeDept !== "SalesEnterprise") return;
-    if (!salesSelectedDept) { setDeptSummary(null); return; }
-    fetchDeptSummaryOnly(salesSelectedDept, startDate, endDate);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeDept, salesSelectedDept, startDate, endDate]);
-
+  // ===================== FETCH FUNCTIONS =====================
   const fetchOptions = useCallback(async (dept) => {
     if (dept === "overview" || dept === "SalesEnterprise") { setDepartmentOptions(null); return; }
     try {
@@ -552,6 +466,78 @@ export default function SuperAdminDashboard() {
     } finally { setDeptLoading(false); }
   }, [activeDept, activeExtra, startDate, endDate, searchTerm, selectedCategory, page, perPage]);
 
+  // ===================== EFFECTS =====================
+  useEffect(() => {
+    if (activeDept !== "SalesEnterprise") return;
+    if (!selectedYear) return;
+    const year = parseInt(selectedYear, 10);
+    let start, end;
+    if (selectedQuarter === "") { start = new Date(year, 0, 1); end = new Date(year, 11, 31); }
+    else {
+      const q = parseInt(selectedQuarter, 10);
+      if (q === 1) { start = new Date(year, 0, 1); end = new Date(year, 2, 31); }
+      else if (q === 2) { start = new Date(year, 3, 1); end = new Date(year, 5, 30); }
+      else if (q === 3) { start = new Date(year, 6, 1); end = new Date(year, 8, 30); }
+      else if (q === 4) { start = new Date(year, 9, 1); end = new Date(year, 11, 31); }
+      else return;
+    }
+    if (start && end) { setStartDate(fmtLocalDate(start)); setEndDate(fmtLocalDate(end)); }
+  }, [selectedQuarter, selectedYear, activeDept]);
+
+  useEffect(() => {
+    if (activeDept !== "SalesEnterprise") return;
+    if (!selectedYear) {
+      setSalesKpis([]); setSalesAggregated({ averages: {}, monthlyData: [] });
+      setSalesSelectedDept(null); setDeptSummary(null); return;
+    }
+    const mainDept = SUB_DEPT_TO_MAIN[selectedSubDept];
+    if (mainDept) setSalesSelectedDept(mainDept); else setSalesSelectedDept(null);
+
+    const fetchKpis = async () => {
+      setSalesKpisLoading(true);
+      try {
+        const params = { year: parseInt(selectedYear, 10) };
+        if (selectedSubDept !== "All") params.department = selectedSubDept;
+        if (selectedQuarter) params.quarter = `Q${selectedQuarter}`;
+        const res = await api.get("/salesenterprise/kpis", { params });
+        const records = res.data.kpis || [];
+        setSalesKpis(records);
+        const monthMap = {};
+        records.forEach(record => {
+          const month = record.month || "January";
+          if (!monthMap[month]) monthMap[month] = [];
+          monthMap[month].push(record);
+        });
+        const monthlyData = Object.keys(monthMap).map(month => {
+          const recordsForMonth = monthMap[month];
+          const entry = { month };
+          KPI_KEYS.forEach(key => {
+            const values = recordsForMonth.map(r => parseFloat(r[key])).filter(v => !isNaN(v));
+            entry[key] = values.length > 0 ? average(values) : null;
+          });
+          return entry;
+        });
+        monthlyData.sort((a, b) => getMonthNumber(a.month) - getMonthNumber(b.month));
+        const overallAverages = {};
+        KPI_KEYS.forEach(key => {
+          const allValues = records.map(r => parseFloat(r[key])).filter(v => !isNaN(v));
+          overallAverages[key] = allValues.length > 0 ? average(allValues) : null;
+        });
+        setSalesAggregated({ averages: overallAverages, monthlyData });
+      } catch (err) {
+        toast.error("Failed to load KPIs for the selected sub‑department.");
+        setSalesKpis([]); setSalesAggregated({ averages: {}, monthlyData: [] });
+      } finally { setSalesKpisLoading(false); }
+    };
+    fetchKpis();
+  }, [activeDept, selectedSubDept, selectedYear, selectedQuarter]);
+
+  useEffect(() => {
+    if (activeDept !== "SalesEnterprise") return;
+    if (!salesSelectedDept) { setDeptSummary(null); return; }
+    fetchDeptSummaryOnly(salesSelectedDept, startDate, endDate);
+  }, [activeDept, salesSelectedDept, startDate, endDate]);
+
   useEffect(() => { setPage(1); }, [startDate, endDate, searchTerm, selectedCategory]);
   useEffect(() => { fetchOptions(activeDept); }, [activeDept, fetchOptions]);
 
@@ -559,9 +545,9 @@ export default function SuperAdminDashboard() {
     if (activeDept === "overview") fetchOverview(startDate, endDate);
     else if (activeDept === "SalesEnterprise") fetchOverview(startDate, endDate);
     else fetchDeptData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDept, startDate, endDate, selectedCategory, page, perPage, searchTerm]);
 
+  // ===================== HANDLERS =====================
   const handleSelectDept = (value) => {
     const config = DEPARTMENTS_CONFIG.find((d) => d.value === value);
     if (!config) return;
@@ -667,9 +653,6 @@ export default function SuperAdminDashboard() {
   const isAdminView = activeDept === ADMIN_DEPT_KEY;
   const isSalaryCategory = selectedCategory === SALARY_LABEL;
 
-  // ✅ Employee Name instead of Client Name for:
-  //    - Salary & Payrolls category (any department)
-  //    - Office Administration (always)
   const showEmployeeNameCol = isSalaryCategory || isAdminView;
   const showClientNameCol = !isSalaryCategory && !isAdminView;
 
@@ -864,6 +847,7 @@ export default function SuperAdminDashboard() {
     );
   };
 
+  // ===================== RENDER LOGIC =====================
   if (showCopperBook) return <CopperBookPage onBack={() => setShowCopperBook(false)} />;
 
   if (showTodo) {
@@ -873,6 +857,7 @@ export default function SuperAdminDashboard() {
           title="CEO Governance Dashboard"
           roleColor="#7c3aed"
           onCopperBook={() => { setShowTodo(false); setShowCopperBook(true); }}
+          onOrganizations={() => { setShowTodo(false); setShowApartmentsPage(true); }} // ✅ Added here
         />
         <main className="page-main">
           <div style={{ marginBottom: 12 }}>
@@ -886,6 +871,11 @@ export default function SuperAdminDashboard() {
     );
   }
 
+  // <-- RENDER APARTMENTS PAGE -->
+  if (showApartmentsPage) {
+    return <SuperAdminApartments onBack={() => setShowApartmentsPage(false)} />;
+  }
+
   return (
     <div className="page">
       <Navbar
@@ -893,6 +883,7 @@ export default function SuperAdminDashboard() {
         roleColor="#7c3aed"
         onCopperBook={() => setShowCopperBook(true)}
         onTodoList={() => setShowTodo(true)}
+        onOrganizations={() => setShowApartmentsPage(true)} // ✅ Added here
       />
 
       <main className="page-main">
@@ -985,6 +976,8 @@ export default function SuperAdminDashboard() {
           <button type="button" onClick={handleResetFilters} className="btn btn-secondary">
             <RotateCcw size={15} /> Reset
           </button>
+
+          {/* ✅ REMOVED THE APARTMENTS BUTTON FROM HERE */}
 
           {activeDept !== "overview" && activeDept !== "SalesEnterprise" && (
             <>
@@ -1279,6 +1272,7 @@ export default function SuperAdminDashboard() {
                         <thead>
                           <tr>
                             <th>Date</th><th>Patient</th><th>Test</th><th>Employee</th>
+                            <th>Apartment</th>
                             <th className="text-right">Total Paid</th><th>Payment Type</th>
                             <th>Referral By</th><th className="text-right">Referral Amount</th>
                             <th>Referral Payment Type</th>
@@ -1293,6 +1287,7 @@ export default function SuperAdminDashboard() {
                               <td>{e.patient_name}</td>
                               <td>{e.test_name}</td>
                               <td>{e.employee_name || "—"}</td>
+                              <td>{e.apartment_name || e.manual_apartment_name || "—"}</td>
                               <td className="text-right" style={{ fontWeight: 600 }}>{formatCurrency(e.total_amount_paid)}</td>
                               <td>{renderPaymentBadge(e.payment_type)}</td>
                               <td>{e.referral_by || "—"}</td>
@@ -1451,7 +1446,6 @@ export default function SuperAdminDashboard() {
                   <FinanceTable
                     entries={filteredDeptEntries.map(withExecLabel)}
                     currentDepartment={activeDept}
-                    // Office Administration always displays Employee Name instead of Client Name.
                     administrationView={isAdminView}
                     showEmployeeName={showEmployeeNameCol}
                     showClientName={showClientNameCol}

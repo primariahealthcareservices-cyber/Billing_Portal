@@ -1,6 +1,6 @@
 // frontend/src/components/FinanceDashboard.jsx
 import React, { useEffect, useState, useCallback, useRef, useMemo } from "react";
-import { RotateCcw } from "lucide-react";
+import { RotateCcw, Building2 } from "lucide-react";
 import toast from "react-hot-toast";
 import Navbar from "./Navbar.jsx";
 import FilterBar from "./FilterBar.jsx";
@@ -8,6 +8,7 @@ import StatCards from "./StatCards.jsx";
 import FinanceCharts from "./FinanceCharts.jsx";
 import FinanceTable from "./FinanceTable.jsx";
 import FinanceEntryForm from "./FinanceEntryForm.jsx";
+import ApartmentManagerModal from "./ApartmentManagerModal";
 import api from "../api/axios.js";
 
 const PAGE_SIZE = 25;
@@ -74,7 +75,6 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
   const apiBase = department.toLowerCase().replace(/\s/g, "");
   const supportsExcelImportExport = department === "PCM";
 
-  // Department flags
   const isCorporate = department === "Corporate" || department === "Corporate Management";
   const isAdministration =
     department === "Office Administration" ||
@@ -91,8 +91,6 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
   const [typeFilter, setTypeFilter] = useState("");
   const [selectedCategory, setSelectedCategory] = useState(null);
 
-  // ✅ Salary & Payrolls category: hide Client Name, show Employee Name.
-  // Corporate and Administration never show Client Name; they always show Employee Name.
   const isSalaryCategory = selectedCategory === SALARY_LABEL;
   const showClientName = !isCorporate && !isAdministration && !isSalaryCategory;
   const showEmployeeName = isCorporate || isAdministration || isSalaryCategory;
@@ -107,6 +105,9 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState(null);
+  
+  // State to control the Apartment Modal
+  const [showApartmentModal, setShowApartmentModal] = useState(false);
 
   const fileInputRef = useRef(null);
 
@@ -193,8 +194,6 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
   const rangeStart = totalEntries === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
   const rangeEnd = Math.min(safePage * PAGE_SIZE, totalEntries);
 
-  // Display copy: show "Office Administration" etc. instead of internal keys.
-  // The raw entries stay untouched so editing/deleting keeps working.
   const paginatedEntries = useMemo(
     () =>
       filteredEntries
@@ -207,7 +206,6 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
     [filteredEntries, safePage]
   );
 
-  // Table hands back the display copy; resolve it to the raw entry by id.
   const rawEntryFor = (entry) => entries.find((e) => e.id === entry.id) || entry;
 
   useEffect(() => {
@@ -407,26 +405,46 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
       <Navbar title={title} roleColor={roleColor} onCopperBook={onCopperBook} />
 
       <main className="page-main">
-        <FilterBar
-          startDate={startDate}
-          endDate={endDate}
-          onStartDateChange={setStartDate}
-          onEndDateChange={setEndDate}
-          onApply={fetchData}
-          onReset={handleReset}
-          onExport={handleExport}
-          exportLabel={supportsExcelImportExport ? "Export Excel" : "Export CSV"}
-          onAddNew={openNewEntry}
-          searchTerm={searchTerm}
-          onSearchChange={setSearchTerm}
-          quarter={quarter}
-          year={year}
-          onQuarterChange={setQuarter}
-          onYearChange={setYear}
-          typeFilter={typeFilter}
-          onTypeFilterChange={setTypeFilter}
-          showTypeFilter={isCorporate}
-        />
+        <div style={{ position: "relative", marginBottom: 16 }}>
+          <FilterBar
+            startDate={startDate}
+            endDate={endDate}
+            onStartDateChange={setStartDate}
+            onEndDateChange={setEndDate}
+            onApply={fetchData}
+            onReset={handleReset}
+            onExport={handleExport}
+            exportLabel={supportsExcelImportExport ? "Export Excel" : "Export CSV"}
+            onAddNew={openNewEntry}
+            searchTerm={searchTerm}
+            onSearchChange={setSearchTerm}
+            quarter={quarter}
+            year={year}
+            onQuarterChange={setQuarter}
+            onYearChange={setYear}
+            typeFilter={typeFilter}
+            onTypeFilterChange={setTypeFilter}
+            showTypeFilter={isCorporate}
+          />
+          
+          <div
+            style={{
+              position: "absolute",
+              bottom: "20px",
+              right: "150px",
+              zIndex: 10,
+            }}
+          >
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setShowApartmentModal(true)}
+              style={{ display: "inline-flex", alignItems: "center", gap: 6, height: 40 }}
+            >
+              <Building2 size={16} /> Add Apartments
+            </button>
+          </div>
+        </div>
 
         {supportsExcelImportExport && (
           <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
@@ -547,6 +565,13 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
         options={options}
         editingEntry={editingEntry}
         showClientName={showClientName}
+      />
+
+      {/* ✅ FIXED: Using the correct state variables (showApartmentModal) and passing department */}
+      <ApartmentManagerModal
+        open={showApartmentModal}
+        onClose={() => setShowApartmentModal(false)}
+        currentUserDepartment={department}
       />
     </div>
   );

@@ -33,20 +33,17 @@ def create_app():
     JWTManager(app)
 
     # ── CORS ────────────────────────────────────────────────────────
+    # NOTE: Use wildcard (*) for origins in development to avoid 
+    # preflight issues if you switch ports (5173 vs 5174). 
     CORS(app, resources={
         r"/api/*": {
-            "origins": [
-                "http://localhost:5174",
-                "http://127.0.0.1:5174",
-            ]
+            "origins": "*", 
+            "supports_credentials": True,
+            "allow_headers": ["Content-Type", "Authorization", "X-Service-Token"],
+            "expose_headers": ["Content-Disposition"],
+            "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         }
-    },
-        supports_credentials=True,
-        allow_headers=["Content-Type", "Authorization", "X-Service-Token"],
-        expose_headers=["Content-Disposition"],
-        methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        automatic_options=True,
-    )
+    })
 
     # ── Blueprints ──────────────────────────────────────────────────
     from routes.auth           import auth_bp
@@ -65,7 +62,10 @@ def create_app():
     from routes.everglades     import everglades_bp
     from routes.copperbook     import cb_bp
     from routes.notifications  import notifications_bp
-    from routes.todo           import todo_admin_bp      # ← NEW
+    from routes.todo           import todo_admin_bp
+    
+    # NEW: Import the apartments blueprint
+    from routes.apartments     import apartments_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(it_bp)
@@ -83,7 +83,10 @@ def create_app():
     app.register_blueprint(everglades_bp)
     app.register_blueprint(cb_bp)
     app.register_blueprint(notifications_bp)
-    app.register_blueprint(todo_admin_bp, url_prefix="/api/admin/todo")   # ← NEW
+    app.register_blueprint(todo_admin_bp, url_prefix="/api/admin/todo")
+    
+    # NEW: Register the apartments blueprint
+    app.register_blueprint(apartments_bp)
 
     # ── Ensure billing-side tables exist (default bind only) ────────
     with app.app_context():
@@ -91,9 +94,6 @@ def create_app():
         from models_copperbook import (          # noqa: F401
             CopperBookRequest, CopperBookAssignee, CopperBookAttachment,
         )
-        # NOTE: do NOT import TodoTask / TodoTaskHistory here —
-        # they live in the staff_management bind and are created
-        # by the staff portal (or by the SQL migration).
         db.create_all()
 
     # ── Health + global error handler ───────────────────────────────

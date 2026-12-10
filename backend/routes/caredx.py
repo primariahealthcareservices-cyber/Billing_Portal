@@ -7,23 +7,21 @@ from flask_jwt_extended import get_jwt_identity
 from sqlalchemy import or_
 
 from models import (
-    db,
+    db, FinanceEntry, ENTRY_TYPES, DEPARTMENT_CONFIG, SALARY_CATEGORY,
+    OrganizationAssignment,
+    # --- previously missing; route bodies reference these ---
     User,
+    Organization,
     CaredxLabEntry,
     CaredxExpense,
-    FinanceEntry,
-    DEPARTMENT_CONFIG,
-    SALARY_CATEGORY,
     PAYMENT_TYPES,
 )
-
 from utils import role_required
 
 from excel_utils import (
     parse_lab_entries_workbook,
     build_lab_entries_workbook,
 )
-
 
 caredx_bp = Blueprint(
     "caredx",
@@ -66,6 +64,29 @@ def _get_valid_user_id():
     except (TypeError, ValueError):
         return None
 
+def _extract_apartment(data, errors):
+    apartment_id_raw = data.get("apartment_id")
+    manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
+    apartment_id = None
+
+    if apartment_id_raw not in (None, "", "Others", "null", "None"):
+        try:
+            apartment_id = int(apartment_id_raw)
+            # ✅ FIX: Query OrganizationAssignment, not Organization
+            apt_assignment = OrganizationAssignment.query.filter_by(id=apartment_id).first()
+            if not apt_assignment:
+                errors.append("Selected organization not found.")
+            else:
+                manual_apartment_name = None
+        except (TypeError, ValueError):
+            errors.append("Invalid organization selected.")
+    else:
+        if not manual_apartment_name:
+            errors.append(
+                "Organization / Location Name is required when 'Others' is selected."
+            )
+
+    return apartment_id, manual_apartment_name
 
 def _apply_date_filters(query, date_column):
     start_date = _parse_date(request.args.get("start_date"))
@@ -158,9 +179,10 @@ def _lab_entry_from_payload(data, existing=None):
         raw_ref_pt = getattr(existing, "referral_payment_type", None)
 
     payment_type = _normalize_ptype(raw_main_pt, "payment_type")
-    referral_payment_type = _normalize_ptype(
-        raw_ref_pt, "referral_payment_type"
-    )
+    referral_payment_type = _normalize_ptype(raw_ref_pt, "referral_payment_type")
+
+    # Single source of truth — no duplicated apartment logic here
+    apartment_id, manual_apartment_name = _extract_apartment(data, errors)
 
     kwargs = {
         "entry_date": entry_date,
@@ -172,6 +194,8 @@ def _lab_entry_from_payload(data, existing=None):
         "payment_type": payment_type,
         "referral_payment_type": referral_payment_type,
         **parsed_numbers,
+        "apartment_id": apartment_id,
+        "manual_apartment_name": manual_apartment_name,
     }
     return kwargs, errors
 
@@ -227,7 +251,7 @@ def lab_entries():
 @caredx_bp.route("/lab-entries/<int:entry_id>", methods=["PUT"])
 @role_required("Caredx")
 def update_lab_entry(entry_id):
-    entry = CaredxLabEntry.query.get(entry_id)
+    entry = db.session.get(CaredxLabEntry, entry_id)
     if not entry:
         return jsonify({"message": "Lab entry not found."}), 404
 
@@ -254,7 +278,7 @@ def update_lab_entry(entry_id):
 @caredx_bp.route("/lab-entries/<int:entry_id>", methods=["DELETE"])
 @role_required("Caredx")
 def delete_lab_entry(entry_id):
-    entry = CaredxLabEntry.query.get(entry_id)
+    entry = db.session.get(CaredxLabEntry, entry_id)
     if not entry:
         return jsonify({"message": "Lab entry not found."}), 404
 
@@ -345,7 +369,7 @@ def export_lab_entries():
 
 
 # ----------------------------------------------------------------------
-# Expenses — NOTE: salary/corpus rows are now served by /salaries
+# Expenses — NOTE: salary/corpus rows are served by /salaries
 # ----------------------------------------------------------------------
 @caredx_bp.route("/expenses", methods=["GET", "POST"])
 @role_required("Caredx")
@@ -386,6 +410,8 @@ def expenses():
             errors.append("Referral amount must be a number.")
             referral_amount = 0
 
+        apartment_id, manual_apartment_name = _extract_apartment(data, errors)
+
         if errors:
             return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
@@ -399,6 +425,8 @@ def expenses():
             purpose=purpose,
             vehicle_type=vehicle_type,
             created_by_id=_get_valid_user_id(),
+            apartment_id=apartment_id,
+            manual_apartment_name=manual_apartment_name,
         )
 
         try:
@@ -411,9 +439,6 @@ def expenses():
 
         return jsonify({"message": "Expense added.", "expense": expense.to_dict()}), 201
 
-    # GET — return only real CaredxExpense rows. Salary & Corpus entries
-    # now live under /caredx/salaries so the frontend can render them in
-    # the dedicated "Salary & Payrolls" table with the correct columns.
     query = _apply_date_filters(CaredxExpense.query, CaredxExpense.expense_date)
 
     search = (request.args.get("search") or "").strip()
@@ -437,7 +462,7 @@ def expenses():
 @caredx_bp.route("/expenses/<int:expense_id>", methods=["PUT"])
 @role_required("Caredx")
 def update_expense(expense_id):
-    expense = CaredxExpense.query.get(expense_id)
+    expense = db.session.get(CaredxExpense, expense_id)
     if not expense:
         return jsonify({"message": "Expense not found."}), 404
 
@@ -480,6 +505,11 @@ def update_expense(expense_id):
             if parsed_date:
                 expense.expense_date = parsed_date
 
+        if "apartment_id" in data or "manual_apartment_name" in data:
+            apt_id, man_name = _extract_apartment(data, [])
+            expense.apartment_id = apt_id
+            expense.manual_apartment_name = man_name
+
         db.session.commit()
     except (TypeError, ValueError):
         db.session.rollback()
@@ -495,7 +525,7 @@ def update_expense(expense_id):
 @caredx_bp.route("/expenses/<int:expense_id>", methods=["DELETE"])
 @role_required("Caredx")
 def delete_expense(expense_id):
-    expense = CaredxExpense.query.get(expense_id)
+    expense = db.session.get(CaredxExpense, expense_id)
     if not expense:
         return jsonify({"message": "Expense not found."}), 404
 
@@ -511,18 +541,11 @@ def delete_expense(expense_id):
 
 
 # ----------------------------------------------------------------------
-# NEW: /salaries — dedicated endpoint for Salary & Payrolls (+ Corpus Fund)
+# /salaries — dedicated endpoint for Salary & Payrolls (+ Corpus Fund)
 # ----------------------------------------------------------------------
 @caredx_bp.route("/salaries", methods=["GET"])
 @role_required("Caredx")
 def list_salaries():
-    """
-    Returns all Salary & Payrolls and Corpus Fund rows that belong to Caredx.
-    These can come from:
-      • Direct Caredx FinanceEntry rows (category in [Salary & Payrolls, Corpus Fund])
-      • Corporate-pushed rows (department="Corporate", exec_department="Caredx",
-        category="Salary & Payrolls")
-    """
     query = FinanceEntry.query.filter(
         or_(
             (FinanceEntry.department == "Caredx") &
@@ -556,7 +579,6 @@ def list_salaries():
         is_corpus = (s.category == CORPUS_FUND_LABEL)
         d = s.to_dict()
 
-        # Expose the extra columns the frontend needs
         d["entry_date"] = s.entry_date.isoformat() if s.entry_date else None
         d["entry_type"] = s.entry_type
         d["category"] = s.category
@@ -625,6 +647,8 @@ def capital():
         except (TypeError, ValueError):
             errors.append("Amount must be a valid number.")
 
+        apartment_id, manual_apartment_name = _extract_apartment(data, errors)
+
         if errors:
             return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
@@ -640,6 +664,8 @@ def capital():
             remarks=remarks,
             entry_date=entry_date,
             created_by_id=_get_valid_user_id(),
+            apartment_id=apartment_id,
+            manual_apartment_name=manual_apartment_name,
         )
 
         try:
@@ -729,6 +755,12 @@ def update_capital(capital_id):
             errors.append("Amount must be greater than 0.")
     except (TypeError, ValueError):
         errors.append("Amount must be a valid number.")
+
+    if "apartment_id" in data or "manual_apartment_name" in data:
+        apt_id, man_name = _extract_apartment(data, errors)
+        if not errors:
+            entry.apartment_id = apt_id
+            entry.manual_apartment_name = man_name
 
     if errors:
         return jsonify({"message": "Validation failed.", "errors": errors}), 400
@@ -827,7 +859,6 @@ def lab_entries_summary():
     exp_query = _apply_date_filters(CaredxExpense.query, CaredxExpense.expense_date)
     caredx_expenses = exp_query.all()
 
-    # Include BOTH direct Caredx salaries and Corporate-pushed Caredx salaries.
     salary_query = FinanceEntry.query.filter(
         or_(
             (FinanceEntry.department == "Caredx") &

@@ -66,10 +66,8 @@ const invoiceHref = (entry) => {
   return `${apiOrigin}${entry.invoice_url}${tokenParam}`;
 };
 
-// Red asterisk used on every mandatory field
 const Star = () => <span style={{ color: "red" }}>*</span>;
 
-// Set to true if the file upload must also be mandatory
 const REQUIRE_ATTACHMENT = false;
 
 const DEPARTMENTS_CONFIG = [
@@ -88,7 +86,6 @@ const DEPARTMENTS_CONFIG = [
 const deptLabel = (value) =>
   DEPARTMENTS_CONFIG.find((d) => d.value === value)?.label || value;
 
-// "Equity Infusion" → "Capital Equity" (first/default option)
 const CAPITAL_CATEGORIES = [
   "Capital Equity",
   "Partner Contribution",
@@ -97,7 +94,7 @@ const CAPITAL_CATEGORIES = [
   "Other Capital",
 ];
 
-const DEFAULT_CAPITAL_CATEGORY = CAPITAL_CATEGORIES[0]; // "Capital Equity"
+const DEFAULT_CAPITAL_CATEGORY = CAPITAL_CATEGORIES[0];
 
 const ITEM_CATEGORIES = ["Products & Innovation"];
 
@@ -105,43 +102,17 @@ const CORPUS_FUND = "Corpus Fund";
 
 const PAYMENT_TYPES = ["UPI", "Cash", "Card", "Cheque", "NEFT", "Bank", "Others"];
 
-// ✅ Everglades-only payment types
 const EVERGLADES_PAYMENT_TYPES = ["UPI", "Cash", "UPI+Cash", "Bank", "NEFT"];
 
 const STANDARD_CATEGORY_FIELDS = {
-  "Salary & Payrolls": {
-    showEmployeeName: true, showVehicleType: false,
-    labelName: "Employee Name", showPurpose: true,
-  },
-    "Referrals & Deposits": {
-    showEmployeeName: true, showVehicleType: false,
-    labelName: "Client Name", showPurpose: true,
-  },
-  "Products & Innovation": {
-    showEmployeeName: true, showVehicleType: false,
-    labelName: "Product / Item Name", showPurpose: true,
-  },
-  "General Operations": {
-    showEmployeeName: true, showVehicleType: false,
-    labelName: "Employee Name", showPurpose: true,
-  },
-  "Camps & Events": {
-    showEmployeeName: true, showVehicleType: false,
-    labelName: "Employee Name", showPurpose: true,
-  },
-  "Marketing & Promos": {
-    showEmployeeName: true, showVehicleType: false,
-    labelName: "Employee Name", showPurpose: true,
-  },
-  "Travel & Hospitality": {
-    showEmployeeName: true, showVehicleType: true,
-    labelName: "Employee Name", labelVehicle: "Travel Type",
-    showPurpose: true,
-  },
-  "Miscellaneous": {
-    showEmployeeName: true, showVehicleType: false,
-    labelName: "Name / Item", showPurpose: true,
-  },
+  "Salary & Payrolls": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
+  "Referrals & Deposits": { showEmployeeName: true, showVehicleType: false, labelName: "Client Name", showPurpose: true },
+  "Products & Innovation": { showEmployeeName: true, showVehicleType: false, labelName: "Product / Item Name", showPurpose: true },
+  "General Operations": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
+  "Camps & Events": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
+  "Marketing & Promos": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
+  "Travel & Hospitality": { showEmployeeName: true, showVehicleType: true, labelName: "Employee Name", labelVehicle: "Travel Type", showPurpose: true },
+  "Miscellaneous": { showEmployeeName: true, showVehicleType: false, labelName: "Name / Item", showPurpose: true },
 };
 
 export default function FinanceEntryForm({
@@ -152,7 +123,6 @@ export default function FinanceEntryForm({
   const isCorporate = department === "Corporate";
   const isMedTech = department === "MedTech";
   const isEverglades = department === "Everglades";
-  // CareDx keeps "Product / Item Name"; all other departments use "Employee Name"
   const isCareDx = apiBase === "caredx";
 
   const salaryCategoryName = options?.is_salary_category || "Salary & Payrolls";
@@ -204,8 +174,13 @@ export default function FinanceEntryForm({
 
   const [clientSuggestions, setClientSuggestions] = useState([]);
 
-  const isCapital = form.entry_type === "Capital";
+  // ─── Organization state ────────────────────────────────────────────────
+  const [apartments, setApartments] = useState([]);
+  const [apartmentsLoading, setApartmentsLoading] = useState(false);
+  const [apartmentId, setApartmentId] = useState("");        // "" | "<id>" | "Others"
+  const [manualApartmentName, setManualApartmentName] = useState("");
 
+  const isCapital = form.entry_type === "Capital";
   const isLegacyCorpusType = form.entry_type === CORPUS_FUND;
   const isCorpusFundExpense =
     form.entry_type === "Expenses" && form.category === CORPUS_FUND;
@@ -217,11 +192,9 @@ export default function FinanceEntryForm({
   const isLedger = (isMedTech || isEverglades) && form.category === ledgerCategoryName;
   const isSalaryCategory = form.category === salaryCategoryName;
 
-  // ✅ Everglades: simple form (Type, Category, Client Name, Amount, Date, Payment Type, Remarks)
   const isEvergladesSimple =
     isEverglades && !isCapital && !isLedger && !isSalaryCategory;
 
-  // ✅ Everglades uses its own payment type list
   const paymentTypes = isEverglades ? EVERGLADES_PAYMENT_TYPES : PAYMENT_TYPES;
 
   const requireItemsForCategory = isMedTech && ITEM_CATEGORIES.includes(form.category);
@@ -241,15 +214,11 @@ export default function FinanceEntryForm({
     isSalaryCategory && !!(editingEntry && editingEntry.id !== undefined && editingEntry.id !== null);
 
   const baseCategoryConfig = STANDARD_CATEGORY_FIELDS[form.category] || null;
-
   let categoryFieldConfig = baseCategoryConfig;
 
-  // Corporate + Miscellaneous: hide the "Name / Item" field
   if (isCorporate && form.category === "Miscellaneous" && baseCategoryConfig) {
     categoryFieldConfig = { ...baseCategoryConfig, showEmployeeName: false };
   }
-
-  // Products & Innovation → "Employee Name" in every department except CareDx
   if (form.category === "Products & Innovation" && !isCareDx && baseCategoryConfig) {
     categoryFieldConfig = { ...baseCategoryConfig, labelName: "Employee Name" };
   }
@@ -263,9 +232,6 @@ export default function FinanceEntryForm({
     !isEvergladesSimple &&
     categoryFieldConfig;
 
-  // GST Tax % / Tax Invoice No. are only on screen in the standard form
-  // and in the MedTech items form (not in the category-driven form,
-  // and never in the Everglades simple form).
   const showGstTaxField =
     !isEvergladesSimple &&
     !!options?.show_gst_tax &&
@@ -279,6 +245,65 @@ export default function FinanceEntryForm({
     options?.corpus_fund_departments ||
     (options?.exec_departments || []).filter((d) => d !== "Corporate")
   );
+
+  const resetApartmentState = (entry) => {
+    if (entry) {
+      if (entry.apartment_id) {
+        setApartmentId(String(entry.apartment_id));
+        setManualApartmentName("");
+      } else if (entry.manual_apartment_name) {
+        setApartmentId("Others");
+        setManualApartmentName(entry.manual_apartment_name);
+      } else {
+        setApartmentId("");
+        setManualApartmentName("");
+      }
+    } else {
+      setApartmentId("");
+      setManualApartmentName("");
+    }
+  };
+
+  const apartmentPayload = () => ({
+    apartment_id: apartmentId === "Others" ? null : (apartmentId ? Number(apartmentId) : null),
+    manual_apartment_name: apartmentId === "Others" ? manualApartmentName.trim() : null,
+  });
+
+  const validateApartment = () => {
+    if (!apartmentId) {
+      toast.error("Please select an organization.");
+      return false;
+    }
+    if (apartmentId === "Others" && !manualApartmentName.trim()) {
+      toast.error("Please enter the organization / location name.");
+      return false;
+    }
+    return true;
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setApartmentsLoading(true);
+    api.get("/apartments")
+      .then((res) => {
+        if (!cancelled) {
+          const list = res.data.apartments || [];
+          setApartments(list);
+          
+          if (editingEntry) {
+            resetApartmentState(editingEntry);
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) toast.error("Failed to load organizations.");
+      })
+      .finally(() => {
+        if (!cancelled) setApartmentsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [open, editingEntry]);
 
   useEffect(() => {
     if (!open) return;
@@ -301,7 +326,6 @@ export default function FinanceEntryForm({
     const populateForm = (entry) => {
       const rawPt = entry.payment_type || "";
       if (isEverglades) {
-        // Everglades has a fixed list; keep whatever value the entry has
         setForm((prev) => ({ ...prev, payment_type: rawPt }));
         setCustomPaymentType("");
       } else if (rawPt && !PAYMENT_TYPES.includes(rawPt)) {
@@ -314,6 +338,8 @@ export default function FinanceEntryForm({
         setForm((prev) => ({ ...prev, payment_type: rawPt }));
         setCustomPaymentType("");
       }
+
+      resetApartmentState(entry);
 
       if (entry.entry_type === "Capital") {
         setForm({
@@ -461,6 +487,7 @@ export default function FinanceEntryForm({
       setLedgerTotalAmount(0);
       setInvoiceFile(null);
       setRemoveInvoice(false);
+      resetApartmentState(null);
     }
   }, [editingEntry, open, options, salaryCategoryName]);
 
@@ -513,9 +540,6 @@ export default function FinanceEntryForm({
 
   if (!open || !options) return null;
 
-  // Category options: for Capital, use local CAPITAL_CATEGORIES
-  // (with a legacy fallback so existing "Equity Infusion" entries still
-  // display when edited).
   const categoryOptionsForType = form.entry_type === "Capital"
     ? (
         isEditingExisting &&
@@ -712,7 +736,6 @@ export default function FinanceEntryForm({
     return form.payment_type;
   };
 
-  // Only matters when REQUIRE_ATTACHMENT is true
   const attachmentMissing = () =>
     REQUIRE_ATTACHMENT &&
     !invoiceFile &&
@@ -754,7 +777,6 @@ export default function FinanceEntryForm({
   };
 
   const renderPaymentTypeField = (required = true) => {
-    // keep an old/legacy value visible when editing
     const list =
       form.payment_type &&
       form.payment_type !== "Others" &&
@@ -766,28 +788,81 @@ export default function FinanceEntryForm({
         <label className="form-label">
           Payment Type {required && <Star />}
         </label>
-        <select
-          name="payment_type"
-          value={form.payment_type || ""}
-          onChange={handleChange}
-          className="form-control"
-          required={required}
-        >
+        <select name="payment_type" value={form.payment_type || ""}
+                onChange={handleChange} className="form-control" required={required}>
           <option value="">Select payment type</option>
           {list.map((pt) => (
             <option key={pt} value={pt}>{pt}</option>
           ))}
         </select>
         {form.payment_type === "Others" && (
-          <input
-            type="text"
-            value={customPaymentType}
-            onChange={(e) => setCustomPaymentType(e.target.value)}
-            placeholder="Enter custom payment type"
-            className="form-control"
-            style={{ marginTop: 8 }}
-            required={required}
-          />
+          <input type="text" value={customPaymentType}
+                 onChange={(e) => setCustomPaymentType(e.target.value)}
+                 placeholder="Enter custom payment type"
+                 className="form-control" style={{ marginTop: 8 }} required={required} />
+        )}
+      </div>
+    );
+  };
+
+  /* ─── Select Organization field ─────────────────────────────────────── */
+  const renderApartmentField = () => {
+    // Ensure we always compare strings
+    const selectedValue = apartmentId ? String(apartmentId) : "";
+    
+    if (apartmentsLoading) {
+      return (
+        <div className="form-group">
+          <label className="form-label">Select Organization name <Star /></label>
+          <select className="form-control" disabled>
+            <option>Loading organization data...</option>
+          </select>
+        </div>
+      );
+    }
+
+    const isMissingFromList = selectedValue && selectedValue !== "Others" && !apartments.some(a => String(a.id) === selectedValue);
+
+    return (
+      <div className="form-group">
+        <label className="form-label">Select Organization name <Star /></label>
+        <select 
+          value={selectedValue}
+          onChange={(e) => {
+            setApartmentId(e.target.value);
+            if (e.target.value !== "Others") setManualApartmentName("");
+          }}
+          className="form-control"
+          required
+        >
+          <option value="">Select a saved organization</option>
+          
+          {isMissingFromList && (
+             <option value={selectedValue}>
+               Organization ID: {selectedValue} (Not in list)
+             </option>
+          )}
+
+          {apartments.map((apt) => {
+            const orgName = apt.organization_name || "—";
+            const city = apt.city || "—";
+            const dept = apt.department_type || apt.department || "—";
+            const owner = apt.transaction_owner || "—";
+
+            return (
+              <option key={apt.id} value={String(apt.id)}>
+                {orgName} — {city} (Dept: {dept}, Owner: {owner})
+              </option>
+            );
+          })}
+          <option value="Others">Others</option>
+        </select>
+        
+        {apartmentId === "Others" && (
+          <input type="text" value={manualApartmentName}
+                 onChange={(e) => setManualApartmentName(e.target.value)}
+                 placeholder="Organization / Location Name"
+                 className="form-control" style={{ marginTop: 8 }} required />
         )}
       </div>
     );
@@ -821,6 +896,7 @@ export default function FinanceEntryForm({
         purpose: form.purpose.trim(),
         remarks: form.remarks.trim(),
         entry_date: form.entry_date,
+        ...apartmentPayload(),
       };
       const url = `/${apiBase}/entries`;
       if (editingEntry && editingEntry.id) {
@@ -871,6 +947,7 @@ export default function FinanceEntryForm({
           purpose: form.purpose.trim(),
           remarks: form.remarks.trim(),
           entry_date: form.entry_date,
+          ...apartmentPayload(),
         };
         await api.put(`${url}/${editingEntry.id}`, body);
         toast.success("Corpus Fund entry updated.");
@@ -914,6 +991,7 @@ export default function FinanceEntryForm({
         employee_name: empNameValue,
         remarks: form.remarks.trim(),
         payment_type: getFinalPaymentType(),
+        ...apartmentPayload(),
         entries: corpusRows.map((row) => ({
           exec_department: row.exec_department,
           amount: Number(row.amount),
@@ -953,6 +1031,10 @@ export default function FinanceEntryForm({
       fd.append("entry_date", form.entry_date);
       fd.append("payment_type", form.payment_type);
       fd.append("remarks", form.remarks.trim());
+      
+      const apt = apartmentPayload();
+      if (apt.apartment_id != null) fd.append("apartment_id", String(apt.apartment_id));
+      if (apt.manual_apartment_name) fd.append("manual_apartment_name", apt.manual_apartment_name);
 
       const config = { headers: { "Content-Type": "multipart/form-data" } };
       const url = `/${apiBase}/entries`;
@@ -977,6 +1059,8 @@ export default function FinanceEntryForm({
   const handleSubmit = async (event) => {
     event.preventDefault();
 
+    if (!validateApartment()) return;
+
     if (isCapital) return submitCapitalEntry();
 
     if (isCorpusFundRestricted) {
@@ -995,7 +1079,6 @@ export default function FinanceEntryForm({
     if (!form.entry_date) { toast.error("Please select the entry date."); return; }
     if (!form.category) { toast.error("Please select a category."); return; }
 
-    // ✅ Everglades simple form
     if (isEvergladesSimple) return submitEvergladesEntry();
 
     if (isLedger) {
@@ -1029,6 +1112,7 @@ export default function FinanceEntryForm({
         const useFormData = !!invoiceFile || removeInvoice;
         let body;
         let config = {};
+        const apt = apartmentPayload();
         if (useFormData) {
           const fd = new FormData();
           fd.append("entry_type", "Ledger");
@@ -1039,6 +1123,8 @@ export default function FinanceEntryForm({
           fd.append("paid", String(paid));
           fd.append("payment_type", getFinalPaymentType() || "");
           fd.append("remarks", form.remarks || "");
+          if (apt.apartment_id != null) fd.append("apartment_id", String(apt.apartment_id));
+          if (apt.manual_apartment_name) fd.append("manual_apartment_name", apt.manual_apartment_name);
           if (invoiceFile) fd.append("invoice", invoiceFile);
           if (removeInvoice) fd.append("remove_invoice", "true");
           body = fd;
@@ -1053,6 +1139,7 @@ export default function FinanceEntryForm({
             paid,
             payment_type: getFinalPaymentType() || null,
             remarks: form.remarks || "",
+            ...apt,
           };
         }
         const url = `/${apiBase}/entries`;
@@ -1110,7 +1197,6 @@ export default function FinanceEntryForm({
       return submitSalaryEntries();
     }
 
-    // ---- Category-driven form: every visible field is mandatory ----
     if (showCategoryFields) {
       if (categoryFieldConfig.showEmployeeName && !form.employee_name.trim()) {
         toast.error(`Please enter ${categoryFieldConfig.labelName || "name"}.`); return;
@@ -1126,7 +1212,6 @@ export default function FinanceEntryForm({
       }
     }
 
-    // ---- Fields shared by the category-driven and standard forms ----
     if (options.show_client_name && !form.client_name.trim()) {
       toast.error("Please enter the client name."); return;
     }
@@ -1140,7 +1225,6 @@ export default function FinanceEntryForm({
       toast.error("Please select the revenue type."); return;
     }
 
-    // ---- Standard (non-category) form only ----
     if (!showCategoryFields) {
       if (options.show_patient_fields && !form.patient_name.trim()) {
         toast.error("Please enter the patient name."); return;
@@ -1153,7 +1237,6 @@ export default function FinanceEntryForm({
       }
     }
 
-    // ---- GST tax / tax invoice (standard + MedTech items forms) ----
     if (showGstTaxField && String(form.gst_tax_percent).trim() === "") {
       toast.error("Please enter the GST Tax (%)."); return;
     }
@@ -1197,11 +1280,12 @@ export default function FinanceEntryForm({
     submitSingleEntry(cleanItems);
   };
 
-  const submitSingleEntry = async (cleanItems) => {
+    const submitSingleEntry = async (cleanItems) => {
     setSaving(true);
     try {
       let body;
       let config = {};
+      const apt = apartmentPayload();
 
       let itemsTotalCalc = 0;
       if (cleanItems && cleanItems.length > 0) {
@@ -1216,35 +1300,67 @@ export default function FinanceEntryForm({
 
       if (useFormData) {
         const formData = new FormData();
+        
+        // ✅ FIX: Only append fields that are not empty strings
         Object.keys(form).forEach((key) => {
-          if (form[key] !== null && form[key] !== undefined) {
+          if (form[key] !== null && form[key] !== undefined && form[key] !== "") {
             formData.append(key, form[key]);
           }
         });
-        formData.set("payment_type", getFinalPaymentType());
+        
+        formData.set("payment_type", getFinalPaymentType() || "");
+        
+        if (apt.apartment_id != null) {
+          formData.set("apartment_id", String(apt.apartment_id));
+        }
+        if (apt.manual_apartment_name) {
+          formData.set("manual_apartment_name", apt.manual_apartment_name);
+        }
 
         if (showCategoryFields) {
           formData.set(
             "employee_name",
             categoryFieldConfig.showEmployeeName ? (form.employee_name || "") : ""
           );
-          formData.append("purpose", form.purpose || "");
-          formData.append("vehicle_type", form.vehicle_type || "");
-          formData.append("exec_department", form.exec_department || "");
+          formData.set("purpose", form.purpose || "");
+          formData.set("vehicle_type", form.vehicle_type || "");
+          formData.set("exec_department", form.exec_department || "");
         }
+
+               if (categoryFieldConfig?.labelName === "Client Name") {
+          const clientNameValue = form.employee_name || "";
+          formData.set("client_name", clientNameValue);
+          // ✅ Also send it as generated_by so the backend doesn't complain
+          if (!formData.has("generated_by") || !formData.get("generated_by")) {
+            formData.set("generated_by", clientNameValue);
+          }
+        }
+
+        // ✅ FIX: Safely set amount
         if (requireItemsForCategory) {
-          formData.append("items", JSON.stringify(cleanItems || []));
-          formData.append("amount", itemsTotalCalc);
+          formData.set("items", JSON.stringify(cleanItems || []));
+          formData.set("amount", String(itemsTotalCalc));
         } else {
-          formData.append("amount", parseFloat(form.amount) || 0);
+          formData.delete("amount"); // Remove the raw string version
+          formData.set("amount", String(parseFloat(form.amount) || 0));
         }
+        
+        // ✅ FIX: Safely set gst_tax_percent
+        if (showGstTaxField && form.gst_tax_percent) {
+          formData.set("gst_tax_percent", String(parseFloat(form.gst_tax_percent) || 0));
+        } else {
+          formData.delete("gst_tax_percent");
+        }
+
         if (invoiceFile) formData.append("invoice", invoiceFile);
         if (removeInvoice && isEditing) formData.append("remove_invoice", "true");
         body = formData;
         config = { headers: { "Content-Type": "multipart/form-data" } };
       } else {
-        body = { ...form };
-        body.amount = parseFloat(form.amount) || 0;
+        body = { ...form, ...apt };
+        
+        // ✅ FIX: Safely set amount
+        body.amount = requireItemsForCategory ? itemsTotalCalc : (parseFloat(form.amount) || 0);
         body.payment_type = getFinalPaymentType() || null;
 
         if (showCategoryFields) {
@@ -1255,6 +1371,15 @@ export default function FinanceEntryForm({
           body.vehicle_type = form.vehicle_type || null;
           body.exec_department = form.exec_department || null;
         }
+
+        if (categoryFieldConfig?.labelName === "Client Name") {
+          body.client_name = form.employee_name || null;
+        }
+
+        // ✅ FIX: Safely set gst_tax_percent
+        body.gst_tax_percent = showGstTaxField && form.gst_tax_percent ? parseFloat(form.gst_tax_percent) : null;
+        body.gst_tax_amount = showGstTaxField && form.gst_tax_percent ? gstTaxAmount : null;
+
         if (!options.show_generated_by) delete body.generated_by;
         if (!options.show_revenue_type) delete body.revenue_type;
         if (!options.show_patient_fields) {
@@ -1263,15 +1388,12 @@ export default function FinanceEntryForm({
         }
         if (!options.show_client_name) delete body.client_name;
         if (!options.show_gst_number) delete body.gst_number;
-        if (!options.show_gst_tax) delete body.gst_tax_percent;
         if (!options.show_tax_invoice_number) delete body.tax_invoice_number;
 
         if (requireItemsForCategory) {
           body.items = cleanItems || [];
-          body.amount = itemsTotalCalc;
         } else {
           delete body.items;
-          body.amount = parseFloat(form.amount) || 0;
         }
         if (removeInvoice && isEditing) body.remove_invoice = "true";
       }
@@ -1288,17 +1410,16 @@ export default function FinanceEntryForm({
       setRemoveInvoice(false);
       if (typeof onSaved === "function") await onSaved();
       onClose();
-    } catch (error) {
+         } catch (error) {
       const responseData = error.response?.data;
-      let errorMessage = "Something went wrong while saving the entry.";
-      if (responseData) {
-        if (responseData.errors && Array.isArray(responseData.errors)) {
-          errorMessage = responseData.errors.join(" ");
-        } else if (responseData.message) {
-          errorMessage = responseData.message;
-        }
+      
+      if (responseData?.errors && Array.isArray(responseData.errors) && responseData.errors.length > 0) {
+        console.error("Server Error Details:", responseData.errors[0]); 
+        toast.error(responseData.errors[0]);
+      } else {
+        console.error("Server Error Details:", responseData); 
+        toast.error(responseData?.message || "Something went wrong while saving the entry.");
       }
-      toast.error(errorMessage);
     } finally { setSaving(false); }
   };
 
@@ -1307,6 +1428,7 @@ export default function FinanceEntryForm({
     try {
       const isEditing = editingEntry && editingEntry.id !== undefined && editingEntry.id !== null;
       const url = `/${apiBase}/entries`;
+      const apt = apartmentPayload();
 
       if (isEditing) {
         const emp = employees[0] || emptyEmployee();
@@ -1324,11 +1446,13 @@ export default function FinanceEntryForm({
           payment_type: getFinalPaymentType() || null,
           remarks: emp.remarks || "",
           entry_date: form.entry_date,
+          ...apt,
         };
         await api.put(`${url}/${editingEntry.id}`, body);
         toast.success("Entry updated successfully.");
       } else {
         const payload = {
+          ...apt,
           entries: employees.map((emp) => ({
             exec_department: emp.exec_department,
             generated_by: emp.generated_by,
@@ -1354,7 +1478,6 @@ export default function FinanceEntryForm({
     } finally { setSaving(false); }
   };
 
-  /* ---------------- RENDER: Capital ---------------- */
   const renderCapitalFields = () => (
     <>
       <div className="form-group">
@@ -1389,7 +1512,6 @@ export default function FinanceEntryForm({
     </>
   );
 
-  /* ---------------- RENDER: Corpus Fund ---------------- */
   const infoBoxStyle = {
     fontSize: 12, color: "#1d4ed8", background: "#eff6ff",
     border: "1px solid #bfdbfe", borderRadius: 6,
@@ -1402,9 +1524,7 @@ export default function FinanceEntryForm({
       return (
         <>
           <div className="form-group">
-            <label className="form-label">
-              Department <Star />
-            </label>
+            <label className="form-label">Department <Star /></label>
             <select name="exec_department" value={form.exec_department || ""}
                     onChange={handleChange} className="form-control" required>
               <option value="">Select Department</option>
@@ -1418,7 +1538,6 @@ export default function FinanceEntryForm({
               </p>
             )}
           </div>
-
           <div className="form-row">
             <div className="form-group">
               <label className="form-label">Client Name <Star /></label>
@@ -1431,7 +1550,6 @@ export default function FinanceEntryForm({
                      placeholder="Enter employee name" className="form-control" required />
             </div>
           </div>
-
           <div className="form-row">
             <div className="form-group">
               <label className="form-label">Amount (₹) <Star /></label>
@@ -1445,14 +1563,12 @@ export default function FinanceEntryForm({
             </div>
             {renderPaymentTypeField(true)}
           </div>
-
           <div className="form-group">
             <label className="form-label">Purpose <Star /></label>
             <input name="purpose" value={form.purpose || ""} onChange={handleChange}
                    placeholder="e.g. Corpus allocation for R&D expansion"
                    className="form-control" required />
           </div>
-
           <div className="form-group">
             <label className="form-label">Remarks <Star /></label>
             <textarea name="remarks" value={form.remarks || ""} onChange={handleChange} rows={2}
@@ -1466,16 +1582,13 @@ export default function FinanceEntryForm({
       <>
         <div className="form-group">
           <label className="form-label">Split Corpus Fund by Department</label>
-
           {corpusRows.map((row, idx) => (
             <div key={row._key}
                  style={{ border: "1px solid #e5e7eb", borderRadius: 8, padding: 12,
                           marginBottom: 12, position: "relative" }}>
               <div className="form-row">
                 <div className="form-group" style={{ flex: 1 }}>
-                  <label className="form-label">
-                    Department <Star />
-                  </label>
+                  <label className="form-label">Department <Star /></label>
                   <select value={row.exec_department}
                           onChange={(e) => handleCorpusRowChange(row._key, "exec_department", e.target.value)}
                           className="form-control" required>
@@ -1486,32 +1599,25 @@ export default function FinanceEntryForm({
                   </select>
                 </div>
                 <div className="form-group" style={{ flex: 1 }}>
-                  <label className="form-label">
-                    Amount (₹) <Star />
-                  </label>
+                  <label className="form-label">Amount (₹) <Star /></label>
                   <input type="number" step="0.01" min="0" value={row.amount}
                          onChange={(e) => handleCorpusRowChange(row._key, "amount", e.target.value)}
                          placeholder="0.00" className="form-control" required />
                 </div>
               </div>
-
               <div className="form-group">
-                <label className="form-label">
-                  Purpose <Star />
-                </label>
+                <label className="form-label">Purpose <Star /></label>
                 <input value={row.purpose}
                        onChange={(e) => handleCorpusRowChange(row._key, "purpose", e.target.value)}
                        placeholder="e.g. Corpus allocation for R&D expansion"
                        className="form-control" required />
               </div>
-
               {row.exec_department && (
                 <p style={{ ...infoBoxStyle, marginTop: 0 }}>
                   ℹ️ Counted in <b>Corporate → Expenses</b> and posted to{" "}
                   <b>{deptLabel(row.exec_department)} → Corpus Fund</b>.
                 </p>
               )}
-
               {corpusRows.length > 1 && (
                 <button type="button" className="btn-icon btn-icon--danger"
                         onClick={() => handleRemoveCorpusRow(row._key)}
@@ -1522,12 +1628,10 @@ export default function FinanceEntryForm({
               )}
             </div>
           ))}
-
           <button type="button" onClick={handleAddCorpusRow} className="btn btn-secondary"
                   style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <Plus size={15} /> Add Department
           </button>
-
           <div style={{ marginTop: 12, textAlign: "right", fontWeight: "bold" }}>
             Total Corpus Fund: {formatCurrency(corpusTotal)}
           </div>
@@ -1564,7 +1668,6 @@ export default function FinanceEntryForm({
     );
   };
 
-  /* ---------------- RENDER: Everglades fields ---------------- */
   const renderEvergladesFields = () => (
     <>
       <div className="form-row">
@@ -1595,7 +1698,6 @@ export default function FinanceEntryForm({
     </>
   );
 
-  /* ---------------- RENDER: standard shared fields ---------------- */
   const renderStandardFields = () => (
     <>
       {options.show_client_name && (
@@ -1672,7 +1774,6 @@ export default function FinanceEntryForm({
         </div>
       )}
 
-      {/* GST number when there is no client-name column to sit beside */}
       {options.show_gst_number && !options.show_client_name && (
         <div className="form-group">
           <label className="form-label">GST Number <Star /></label>
@@ -1691,7 +1792,6 @@ export default function FinanceEntryForm({
     </>
   );
 
-  /* ---------------- RENDER: category-driven fields ---------------- */
   const renderCategoryFields = () => {
     if (!showCategoryFields) return null;
     const config = categoryFieldConfig;
@@ -1766,7 +1866,6 @@ export default function FinanceEntryForm({
     );
   };
 
-  /* ---------------- RENDER: ledger fields ---------------- */
   const renderLedgerFields = () => {
     const isEditingLedger = editingEntry && editingEntry._type === "ledger";
 
@@ -1934,7 +2033,6 @@ export default function FinanceEntryForm({
     );
   };
 
-  /* ---------------- MAIN RENDER ---------------- */
   return (
     <div className="modal-overlay">
       <div className="modal">
@@ -1981,19 +2079,12 @@ export default function FinanceEntryForm({
             )}
           </div>
 
+          {renderApartmentField()}
+
           {isCorpusFundRestricted && (
-            <div
-              className="alert alert-info"
-              style={{
-                background: "#f0f0ff",
-                padding: "12px",
-                borderRadius: "8px",
-                marginBottom: "12px",
-              }}
-            >
-              <strong>
-                ⚠️ Corpus Fund must be entered by Corporate Management only.
-              </strong>
+            <div className="alert alert-info"
+                 style={{ background: "#f0f0ff", padding: "12px", borderRadius: "8px", marginBottom: "12px" }}>
+              <strong>⚠️ Corpus Fund must be entered by Corporate Management only.</strong>
               <p style={{ marginTop: "4px", fontSize: "0.9rem" }}>
                 Please use the Corporate Management dashboard to add corpus fund records.
               </p>
@@ -2056,15 +2147,10 @@ export default function FinanceEntryForm({
                     ))}
                   </select>
                   {form.payment_type === "Others" && (
-                    <input
-                      type="text"
-                      value={customPaymentType}
-                      onChange={(e) => setCustomPaymentType(e.target.value)}
-                      placeholder="Enter custom payment type"
-                      className="form-control"
-                      style={{ marginTop: 8 }}
-                      required
-                    />
+                    <input type="text" value={customPaymentType}
+                           onChange={(e) => setCustomPaymentType(e.target.value)}
+                           placeholder="Enter custom payment type"
+                           className="form-control" style={{ marginTop: 8 }} required />
                   )}
                 </div>
                 {options.show_gst_tax && (

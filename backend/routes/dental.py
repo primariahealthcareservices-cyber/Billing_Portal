@@ -4,7 +4,7 @@ from flask import Blueprint, request, jsonify
 from sqlalchemy import or_, and_
 from flask_jwt_extended import get_jwt_identity
 
-from models import db, FinanceEntry, DEPARTMENT_CONFIG, ENTRY_TYPES
+from models import db, FinanceEntry, ENTRY_TYPES, DEPARTMENT_CONFIG, SALARY_CATEGORY, OrganizationAssignment
 from utils import role_required
 
 dental_bp = Blueprint("dental", __name__, url_prefix="/api/dental")
@@ -97,6 +97,29 @@ def _apply_filters(query):
             )
         )
     return query
+
+
+def _extract_apartment(data, errors):
+    apartment_id_raw = data.get("apartment_id")
+    manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
+    apartment_id = None
+
+    if apartment_id_raw not in (None, "", "Others", "null", "None"):
+        try:
+            apartment_id = int(apartment_id_raw)
+            # REMOVED user_id restriction: Now globally accessible
+            apt = Apartment.query.filter_by(id=apartment_id).first()
+            if not apt:
+                errors.append("Selected organization not found.")
+            else:
+                manual_apartment_name = None
+        except (TypeError, ValueError):
+            errors.append("Invalid organization selected.")
+    else:
+        if not manual_apartment_name:
+            errors.append("Organization / Location Name is required when 'Others' is selected.")
+
+    return apartment_id, manual_apartment_name
 
 
 @dental_bp.route("/options", methods=["GET"])
@@ -202,6 +225,8 @@ def create_entry():
         except (TypeError, ValueError):
             errors.append("Amount must be a valid number.")
 
+        apartment_id, manual_apartment_name = _extract_apartment(data, errors)
+
         if errors:
             return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
@@ -217,6 +242,8 @@ def create_entry():
             remarks=remarks,
             entry_date=entry_date,
             created_by_id=get_jwt_identity(),
+            apartment_id=apartment_id,
+            manual_apartment_name=manual_apartment_name,
         )
         db.session.add(entry)
         db.session.commit()
@@ -252,6 +279,8 @@ def create_entry():
             if "Others" not in valid_cats:
                 errors.append(f"category '{resolved_category}' is not valid for {entry_type}.")
 
+    apartment_id, manual_apartment_name = _extract_apartment(data, errors)
+
     if errors:
         return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
@@ -275,6 +304,8 @@ def create_entry():
         remarks=_clean(data.get("remarks")),
         entry_date=entry_date,
         created_by_id=user_id,
+        apartment_id=apartment_id,
+        manual_apartment_name=manual_apartment_name,
     )
 
     if data.get("gst_tax_percent") not in (None, ""):
@@ -326,6 +357,12 @@ def update_entry(entry_id):
                 errors.append("Amount must be greater than 0.")
         except (TypeError, ValueError):
             errors.append("Amount must be a valid number.")
+
+        if "apartment_id" in data or "manual_apartment_name" in data:
+            apt_id, man_name = _extract_apartment(data, errors)
+            if not errors:
+                entry.apartment_id = apt_id
+                entry.manual_apartment_name = man_name
 
         if errors:
             return jsonify({"message": "Validation failed.", "errors": errors}), 400
@@ -387,6 +424,14 @@ def update_entry(entry_id):
                 entry.gst_tax_percent = float(value)
             except (TypeError, ValueError):
                 return jsonify({"message": "gst_tax_percent must be numeric."}), 400
+
+    if "apartment_id" in data or "manual_apartment_name" in data:
+        errors = []
+        apt_id, man_name = _extract_apartment(data, errors)
+        if errors:
+            return jsonify({"message": "Validation failed.", "errors": errors}), 400
+        entry.apartment_id = apt_id
+        entry.manual_apartment_name = man_name
 
     db.session.commit()
     return jsonify({"message": "Entry updated.", "entry": entry.to_dict()}), 200

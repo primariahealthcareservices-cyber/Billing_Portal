@@ -5,7 +5,8 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import get_jwt_identity
 from sqlalchemy import or_
 
-from models import db, FinanceEntry, ENTRY_TYPES, DEPARTMENT_CONFIG, SALARY_CATEGORY
+# ADDED: Apartment import
+from models import db, FinanceEntry, ENTRY_TYPES, DEPARTMENT_CONFIG, SALARY_CATEGORY, OrganizationAssignment
 from utils import role_required
 from file_utils import save_invoice_file, delete_invoice_file
 
@@ -57,6 +58,31 @@ def _salary_query():
     )
 
 
+# ADDED: Reusable apartment extraction function
+# ADDED: Reusable apartment extraction function
+def _extract_apartment(data, errors):
+    apartment_id_raw = data.get("apartment_id")
+    manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
+    apartment_id = None
+
+    if apartment_id_raw not in (None, "", "Others", "null", "None"):
+        try:
+            apartment_id = int(apartment_id_raw)
+            # REMOVED user_id restriction: Now globally accessible
+            apt = Apartment.query.filter_by(id=apartment_id).first()
+            if not apt:
+                errors.append("Selected organization not found.")
+            else:
+                manual_apartment_name = None  # clear manual name if real ID is used
+        except (TypeError, ValueError):
+            errors.append("Invalid organization selected.")
+    else:
+        if not manual_apartment_name:
+            errors.append("Organization / Location Name is required when 'Others' is selected.")
+
+    return apartment_id, manual_apartment_name
+
+
 @itsales_bp.route("/options", methods=["GET"])
 @role_required("IT Sales")
 def options():
@@ -84,6 +110,7 @@ def create_entry():
     data = _read_request_data()
     entry_type = data.get("entry_type")
 
+    # --- CAPITAL BRANCH ---
     if entry_type == "Capital":
         errors = []
         capital_category = (
@@ -113,6 +140,9 @@ def create_entry():
         except (TypeError, ValueError):
             errors.append("Amount must be a valid number.")
 
+        # Validate Apartment
+        apartment_id, manual_apartment_name = _extract_apartment(data, errors)
+
         if errors:
             return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
@@ -128,11 +158,14 @@ def create_entry():
             remarks=remarks,
             entry_date=entry_date,
             created_by_id=get_jwt_identity(),
+            apartment_id=apartment_id,
+            manual_apartment_name=manual_apartment_name,
         )
         db.session.add(entry)
         db.session.commit()
         return jsonify({"message": "Capital entry created.", "entry": entry.to_dict()}), 201
 
+    # --- GENERAL BRANCH ---
     category = data.get("category")
     generated_by = (data.get("generated_by") or "").strip()
     revenue_type = data.get("revenue_type")
@@ -197,6 +230,9 @@ def create_entry():
     if entry_type == "Expenses" and category != SALARY_CATEGORY and not remarks:
         errors.append("Remarks are required.")
 
+    # Validate Apartment
+    apartment_id, manual_apartment_name = _extract_apartment(data, errors)
+
     invoice_path = invoice_original = invoice_mimetype = None
     invoice_file = request.files.get("invoice")
     if CONFIG["show_invoice"] and invoice_file and invoice_file.filename:
@@ -231,6 +267,8 @@ def create_entry():
         purpose=purpose,
         vehicle_type=vehicle_type,
         team=team,
+        apartment_id=apartment_id,
+        manual_apartment_name=manual_apartment_name,
     )
     db.session.add(entry)
     db.session.commit()
@@ -322,6 +360,7 @@ def update_entry(entry_id):
 
     data = _read_request_data()
 
+    # --- CAPITAL BRANCH ---
     if entry.entry_type == "Capital":
         errors = []
         capital_category = (
@@ -351,6 +390,13 @@ def update_entry(entry_id):
         except (TypeError, ValueError):
             errors.append("Amount must be a valid number.")
 
+        # Validate Apartment (only if sent)
+        if "apartment_id" in data or "manual_apartment_name" in data:
+            apt_id, man_name = _extract_apartment(data, errors)
+            if not errors:
+                entry.apartment_id = apt_id
+                entry.manual_apartment_name = man_name
+
         if errors:
             return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
@@ -370,6 +416,7 @@ def update_entry(entry_id):
         db.session.commit()
         return jsonify({"message": "Capital entry updated.", "entry": entry.to_dict()}), 200
 
+    # --- GENERAL BRANCH ---
     new_type = data.get("entry_type", entry.entry_type)
     allowed_categories = CONFIG["categories"].get(new_type, [])
 
@@ -434,6 +481,13 @@ def update_entry(entry_id):
         entry.vehicle_type = (data["vehicle_type"] or "").strip() or None
     if "team" in data:
         entry.team = (data["team"] or "").strip() or None
+
+    # Validate Apartment (only if sent)
+    if "apartment_id" in data or "manual_apartment_name" in data:
+        apt_id, man_name = _extract_apartment(data, errors)
+        if not errors:
+            entry.apartment_id = apt_id
+            entry.manual_apartment_name = man_name
 
     invoice_file = request.files.get("invoice")
     if CONFIG["show_invoice"] and invoice_file and invoice_file.filename:

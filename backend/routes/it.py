@@ -5,7 +5,8 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import get_jwt_identity
 from sqlalchemy import or_
 
-from models import db, FinanceEntry, ENTRY_TYPES, DEPARTMENT_CONFIG, SALARY_CATEGORY
+# ADDED Apartment import
+from models import db, FinanceEntry, ENTRY_TYPES, DEPARTMENT_CONFIG, SALARY_CATEGORY, OrganizationAssignment
 from utils import role_required
 from file_utils import save_invoice_file, delete_invoice_file
 
@@ -109,6 +110,23 @@ def create_entry():
         except (TypeError, ValueError):
             errors.append("Amount must be a valid number.")
 
+        # --- APARTMENT VALIDATION (Capital) ---
+        apartment_id_raw = data.get("apartment_id")
+        manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
+        apartment_id = None
+        if apartment_id_raw not in (None, "", "Others", "null", "None"):
+            try:
+                apartment_id = int(apartment_id_raw)
+                apartment_id = int(apartment_id_raw)
+                apt = Apartment.query.filter_by(id=apartment_id).first()
+                if not apt:
+                    errors.append("Selected organization not found.")
+            except (TypeError, ValueError):
+                errors.append("Invalid apartment selected.")
+        else:
+            if not manual_apartment_name:
+                errors.append("Apartment / Location Name is required when 'Others' is selected.")
+
         if errors:
             return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
@@ -124,6 +142,8 @@ def create_entry():
             remarks=remarks,
             entry_date=entry_date,
             created_by_id=get_jwt_identity(),
+            apartment_id=apartment_id,
+            manual_apartment_name=manual_apartment_name,
         )
         db.session.add(entry)
         db.session.commit()
@@ -177,6 +197,24 @@ def create_entry():
         except ValueError as e:
             errors.append(str(e))
 
+    # --- APARTMENT VALIDATION (General) ---
+    apartment_id_raw = data.get("apartment_id")
+    manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
+    apartment_id = None
+
+    if apartment_id_raw not in (None, "", "Others", "null", "None"):
+        try:
+            apartment_id = int(apartment_id_raw)
+            user_id = int(get_jwt_identity())
+            apt = Apartment.query.filter_by(id=apartment_id, user_id=user_id).first()
+            if not apt:
+                errors.append("Selected apartment not found or not accessible.")
+        except (TypeError, ValueError):
+            errors.append("Invalid apartment selected.")
+    else:
+        if not manual_apartment_name:
+            errors.append("Apartment / Location Name is required when 'Others' is selected.")
+
     if errors:
         return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
@@ -197,6 +235,9 @@ def create_entry():
         employee_name=employee_name,
         purpose=purpose,
         vehicle_type=vehicle_type,
+        # --- NEW APARTMENT COLUMNS ---
+        apartment_id=apartment_id,
+        manual_apartment_name=manual_apartment_name,
     )
     db.session.add(entry)
     db.session.commit()
@@ -316,6 +357,30 @@ def update_entry(entry_id):
         except (TypeError, ValueError):
             errors.append("Amount must be a valid number.")
 
+        # --- APARTMENT VALIDATION (Capital Update) ---
+        if "apartment_id" in data or "manual_apartment_name" in data:
+            apartment_id_raw = data.get("apartment_id")
+            manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
+            
+            if apartment_id_raw not in (None, "", "Others", "null", "None"):
+                try:
+                    apartment_id = int(apartment_id_raw)
+                    user_id = int(get_jwt_identity())
+                    apt = Apartment.query.filter_by(id=apartment_id, user_id=user_id).first()
+                    if not apt:
+                        errors.append("Selected apartment not found.")
+                    else:
+                        entry.apartment_id = apartment_id
+                        entry.manual_apartment_name = None
+                except (TypeError, ValueError):
+                    errors.append("Invalid apartment selected.")
+            else:
+                if not manual_apartment_name:
+                    errors.append("Apartment / Location Name is required when 'Others' is selected.")
+                else:
+                    entry.apartment_id = None
+                    entry.manual_apartment_name = manual_apartment_name
+
         if errors:
             return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
@@ -374,6 +439,30 @@ def update_entry(entry_id):
         entry.purpose = (data["purpose"] or "").strip() or None
     if "vehicle_type" in data:
         entry.vehicle_type = (data["vehicle_type"] or "").strip() or None
+
+    # --- APARTMENT VALIDATION (General Update) ---
+    if "apartment_id" in data or "manual_apartment_name" in data:
+        apartment_id_raw = data.get("apartment_id")
+        manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
+        
+        if apartment_id_raw not in (None, "", "Others", "null", "None"):
+            try:
+                apartment_id = int(apartment_id_raw)
+                user_id = int(get_jwt_identity())
+                apt = Apartment.query.filter_by(id=apartment_id, user_id=user_id).first()
+                if not apt:
+                    errors.append("Selected apartment not found.")
+                else:
+                    entry.apartment_id = apartment_id
+                    entry.manual_apartment_name = None
+            except (TypeError, ValueError):
+                errors.append("Invalid apartment selected.")
+        else:
+            if not manual_apartment_name:
+                errors.append("Apartment / Location Name is required when 'Others' is selected.")
+            else:
+                entry.apartment_id = None
+                entry.manual_apartment_name = manual_apartment_name
 
     invoice_file = request.files.get("invoice")
     if invoice_file and invoice_file.filename:

@@ -4,10 +4,8 @@ from datetime import datetime, date
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import get_jwt_identity
 
-from models import (
-    db, FinanceEntry, FinanceEntryItem, ENTRY_TYPES, DEPARTMENT_CONFIG,
-    MedTechLedger, SALARY_CATEGORY,
-)
+# ADDED: Apartment import
+from models import db, FinanceEntry, ENTRY_TYPES, DEPARTMENT_CONFIG, SALARY_CATEGORY, OrganizationAssignment, MedTechLedger, FinanceEntryItem, Organization
 from utils import role_required
 from file_utils import save_invoice_file, delete_invoice_file
 
@@ -40,6 +38,30 @@ def _is_multipart():
     ct = request.content_type or ""
     return ct.startswith("multipart/")
 
+
+# ADDED: Reusable apartment extraction function
+# ADDED: Reusable apartment extraction function
+def _extract_apartment(data, errors):
+    apartment_id_raw = data.get("apartment_id")
+    manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
+    apartment_id = None
+
+    if apartment_id_raw not in (None, "", "Others", "null", "None"):
+        try:
+            apartment_id = int(apartment_id_raw)
+            # ✅ FIX: Query OrganizationAssignment, not Organization
+            apt_assignment = OrganizationAssignment.query.filter_by(id=apartment_id).first()
+            if not apt_assignment:
+                errors.append("Selected organization not found.")
+            else:
+                manual_apartment_name = None
+        except (TypeError, ValueError):
+            errors.append("Invalid organization selected.")
+    else:
+        if not manual_apartment_name:
+            errors.append("Organization / Location Name is required when 'Others' is selected.")
+
+    return apartment_id, manual_apartment_name
 
 def _validate_items(items_data):
     clean_items = []
@@ -160,6 +182,7 @@ def create_entry():
 
     entry_type = data.get("entry_type")
 
+    # --- CAPITAL BRANCH ---
     if entry_type == "Capital":
         errors = []
         capital_category = (data.get("capital_category") or data.get("fund_category") or "").strip()
@@ -179,6 +202,9 @@ def create_entry():
         except (TypeError, ValueError):
             errors.append("Amount must be a valid number.")
 
+        # Validate Apartment
+        apartment_id, manual_apartment_name = _extract_apartment(data, errors)
+
         if errors:
             return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
@@ -188,6 +214,8 @@ def create_entry():
             client_name=client_name, amount=amount_val, purpose=purpose,
             remarks=remarks_val, entry_date=entry_date_val,
             created_by_id=get_jwt_identity(),
+            apartment_id=apartment_id,
+            manual_apartment_name=manual_apartment_name,
         )
         try:
             db.session.add(entry); db.session.commit()
@@ -265,7 +293,7 @@ def create_entry():
     if not is_salary:
         require_items = CONFIG["show_items"] and category in MEDTECH_ITEM_CATEGORIES
 
-        if entry_type == "Income" and not generated_by:
+        if entry_type == "Income" and not generated_by and category != "Referrals & Deposits":
             errors.append("generated_by (employee name) is required for Income entries.")
         if CONFIG["show_revenue_type"] and revenue_type not in CONFIG["revenue_types"]:
             errors.append(f"revenue_type must be one of: {', '.join(CONFIG['revenue_types'])}.")
@@ -301,6 +329,9 @@ def create_entry():
         gst_number = None
         tax_invoice_number = None
         amount = 0
+
+    # Validate Apartment
+    apartment_id, manual_apartment_name = _extract_apartment(data, errors)
 
     invoice_path = invoice_original = invoice_mimetype = None
     invoice_file = request.files.get("invoice")
@@ -338,6 +369,8 @@ def create_entry():
         invoice_original_name=invoice_original,
         invoice_mimetype=invoice_mimetype,
         created_by_id=get_jwt_identity(),
+        apartment_id=apartment_id,
+        manual_apartment_name=manual_apartment_name,
     )
 
     if not is_salary and clean_items:
@@ -364,9 +397,6 @@ def list_entries():
     search = request.args.get("search")
     include_ledger = (category == "Ledger" or category == "")
 
-    # Corporate-pushed salary rows belong ONLY to "All Categories"
-    # (no category selected) or the "Salary & Payrolls" category.
-    # They are Expenses, so they are also hidden for Income/Capital filters.
     wants_salary = (category == "") or (category == SALARY_CATEGORY)
     if entry_type and entry_type != "Expenses":
         wants_salary = False
@@ -391,7 +421,6 @@ def list_entries():
         )
     finance_entries = finance_query.order_by(FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()).all()
 
-    # Salary rows (Corporate -> MedTech): only when All Categories or Salary & Payrolls
     salary_entries = []
     if wants_salary:
         salary_q = _salary_query()
@@ -451,6 +480,7 @@ def list_entries():
 def update_entry(entry_id):
     entry = FinanceEntry.query.filter_by(id=entry_id, department=DEPARTMENT).first()
 
+    # --- CAPITAL BRANCH ---
     if entry and entry.entry_type == "Capital":
         if request.is_json:
             data = request.get_json(silent=True) or {}
@@ -473,6 +503,13 @@ def update_entry(entry_id):
             if amount_val <= 0: errors.append("Amount must be greater than 0.")
         except (TypeError, ValueError):
             errors.append("Amount must be a valid number.")
+
+        # Validate Apartment (only if sent)
+        if "apartment_id" in data or "manual_apartment_name" in data:
+            apt_id, man_name = _extract_apartment(data, errors)
+            if not errors:
+                entry.apartment_id = apt_id
+                entry.manual_apartment_name = man_name
 
         if errors:
             return jsonify({"message": "Validation failed.", "errors": errors}), 400
@@ -626,6 +663,13 @@ def update_entry(entry_id):
         entry.gst_tax_percent = gst_tax_percent
         entry.gst_tax_amount = gst_tax_amount
         entry.amount = round(base_amount + gst_tax_amount, 2)
+
+    # Validate Apartment (only if sent)
+    if "apartment_id" in data or "manual_apartment_name" in data:
+        apt_id, man_name = _extract_apartment(data, errors)
+        if not errors:
+            entry.apartment_id = apt_id
+            entry.manual_apartment_name = man_name
 
     if request.files:
         invoice_file = request.files.get("invoice")

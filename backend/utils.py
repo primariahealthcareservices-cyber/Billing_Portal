@@ -27,15 +27,12 @@ def get_redis_client():
     try:
         app = current_app._get_current_object()
     except Exception:
-        # No app context — return a fresh local stub
         return _InMemoryRedis()
 
-    # Prefer the shared client injected at app startup
     client = app.config.get("REDIS_CLIENT")
     if client is not None and hasattr(client, "setex"):
         return _CacheClientAdapter(client)
 
-    # Fallback: build one on demand
     try:
         import redis as _redis
         url = app.config.get("REDIS_URL", "redis://localhost:6379/0")
@@ -47,10 +44,6 @@ def get_redis_client():
 
 
 class _CacheClientAdapter:
-    """
-    Wraps config.CacheClient (which exposes setex/get/delete) to expose the
-    standard Redis set(key, value, ex=..., keepttl=...) signature.
-    """
     def __init__(self, cache_client):
         self._c = cache_client
 
@@ -84,7 +77,6 @@ class _RawRedisAdapter:
 
 
 class _InMemoryRedis:
-    """Minimal local fallback — per-process dict. Not shared across workers."""
     _store = {}
 
     def set(self, key, value, ex=None, keepttl=False):
@@ -101,25 +93,51 @@ class _InMemoryRedis:
 # Role guard
 # ─────────────────────────────────────────────────────────────────
 def role_required(required_role):
+    """
+    Auth/role decorator.
+
+    IMPORTANT: the route handler `f(*args, **kwargs)` is intentionally
+    invoked OUTSIDE the try/except blocks. If it raised inside them,
+    ANY route exception (AttributeError, DB error, etc.) would be caught
+    by `except Exception` and returned as 401 "Invalid or missing token"
+    — which tricks the frontend's axios interceptor into redirecting the
+    user to /login even though they were properly authenticated.
+
+    With the handler outside, route errors propagate as real 500s and the
+    traceback lands in the Flask console — much easier to debug.
+    """
     def decorator(f):
         @wraps(f)
         def decorated(*args, **kwargs):
             if request.method == 'OPTIONS':
                 return f(*args, **kwargs)
+
+            # 1) Token verification
             try:
                 verify_jwt_in_request()
                 identity = get_jwt_identity()
-                if identity is None:
-                    return jsonify({"message": "Invalid token."}), 401
-                user = User.query.get(identity)
-                if user is None:
-                    return jsonify({"message": "User not found."}), 401
-                if user.role == "SuperAdmin":
-                    return f(*args, **kwargs)
-                if user.role != required_role:
-                    return jsonify({"message": "Insufficient permissions."}), 403
             except Exception:
                 return jsonify({"message": "Invalid or missing token."}), 401
+
+            if identity is None:
+                return jsonify({"message": "Invalid token."}), 401
+
+            # 2) User lookup
+            try:
+                user = User.query.get(int(identity))
+            except (TypeError, ValueError):
+                return jsonify({"message": "Invalid token."}), 401
+
+            if user is None:
+                return jsonify({"message": "User not found."}), 401
+
+            # 3) Role check
+            if user.role == "SuperAdmin":
+                pass  # SuperAdmin bypasses role checks
+            elif user.role != required_role:
+                return jsonify({"message": "Insufficient permissions."}), 403
+
+            # 4) Invoke the route handler OUTSIDE the try — errors become 500
             return f(*args, **kwargs)
         return decorated
     return decorator

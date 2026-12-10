@@ -7,6 +7,8 @@ from flask_jwt_extended import get_jwt_identity
 
 from models import (
     db, User, FinanceEntry, CaredxLabEntry, CaredxExpense,
+    OrganizationAssignment,
+    Organization,
     SalesEnterpriseKPI, MedTechLedger, EvergladesLedger,
     ROLES, VALID_DEPARTMENTS, ENTRY_TYPES, DEPARTMENT_CONFIG,
     SALARY_CATEGORY, dept_label,
@@ -22,11 +24,8 @@ superadmin_bp = Blueprint("superadmin", __name__, url_prefix="/api/admin")
 SALARY_CAT = SALARY_CATEGORY
 CORPUS_CAT = "Corpus Fund"
 
-# Categories that Corporate posts ON BEHALF of another department
-# (exec_department = the department that actually owns the expense).
 POSTED_CATS = [SALARY_CAT, CORPUS_CAT]
 
-# Departments that also have a separate "ledger" table
 LEDGER_MODELS = {
     "MedTech": MedTechLedger,
     "Everglades": EvergladesLedger,
@@ -76,12 +75,6 @@ def _parse_quarter_year(quarter, year):
 
 
 def _posted_for_other_dept_clause():
-    """
-    True for rows posted by Corporate on behalf of ANOTHER department
-    (department="Corporate", category in POSTED_CATS [Salary & Payrolls /
-    Corpus Fund], exec_department=<other dept>).
-    Explicit IS NOT NULL checks keep the NOT(...) below from hitting SQL NULL logic.
-    """
     return and_(
         FinanceEntry.department == "Corporate",
         FinanceEntry.category.isnot(None),
@@ -92,19 +85,7 @@ def _posted_for_other_dept_clause():
     )
 
 
-# Backwards-compatible alias
-_salary_for_other_dept_clause = _posted_for_other_dept_clause
-
-
 def _dept_scope_filter(dept):
-    """
-    SQL filter selecting every FinanceEntry that belongs to a department.
-
-    - Corporate: only Corporate's own rows. Salary / Corpus Fund rows it posted
-      for OTHER departments are excluded (they belong to those departments).
-    - Any other department: its own rows PLUS salary / corpus fund rows
-      Corporate posted for it (exec_department == dept).
-    """
     if dept == "Corporate":
         return and_(
             FinanceEntry.department == "Corporate",
@@ -129,9 +110,6 @@ def _entry_dict(e):
     return d
 
 
-# ----------------------------------------------------------------------
-# User management
-# ----------------------------------------------------------------------
 @superadmin_bp.route("/roles", methods=["GET"])
 @role_required("SuperAdmin")
 def roles():
@@ -212,9 +190,6 @@ def team_stats():
     return jsonify({"total_members": total_members, "by_role": by_role}), 200
 
 
-# ----------------------------------------------------------------------
-# Overview
-# ----------------------------------------------------------------------
 @superadmin_bp.route("/overview", methods=["GET"])
 @role_required("SuperAdmin")
 def overview():
@@ -229,8 +204,6 @@ def overview():
             FinanceEntry.entry_type == entry_type
         )
         if department is not None:
-            # Same scope as the department's own dashboard, so salary / corpus
-            # fund posted by Corporate for IT counts under IT (not Corporate).
             query = query.filter(_dept_scope_filter(department))
         if start_date: query = query.filter(FinanceEntry.entry_date >= start_date)
         if end_date: query = query.filter(FinanceEntry.entry_date <= end_date)
@@ -258,19 +231,16 @@ def overview():
         if end_date: exp_query = exp_query.filter(CaredxExpense.expense_date <= end_date)
         exp_total = float(exp_query.scalar())
 
-        # Referral amounts paid out from lab entries are also expenses
         ref_query = db.session.query(func.coalesce(func.sum(CaredxLabEntry.referral_amount), 0))
         if start_date: ref_query = ref_query.filter(CaredxLabEntry.entry_date >= start_date)
         if end_date: ref_query = ref_query.filter(CaredxLabEntry.entry_date <= end_date)
         ref_total = float(ref_query.scalar())
 
-        # Amounts paid to other labs are also expenses
         other_labs_query = db.session.query(func.coalesce(func.sum(CaredxLabEntry.paid_to_other_labs), 0))
         if start_date: other_labs_query = other_labs_query.filter(CaredxLabEntry.entry_date >= start_date)
         if end_date: other_labs_query = other_labs_query.filter(CaredxLabEntry.entry_date <= end_date)
         other_labs_total = float(other_labs_query.scalar())
 
-        # Salary + Corpus Fund (own rows, or posted by Corporate for Caredx)
         salary_query = db.session.query(func.coalesce(func.sum(FinanceEntry.amount), 0)).filter(
             FinanceEntry.category.in_(POSTED_CATS),
             or_(
@@ -332,9 +302,6 @@ def overview():
     }), 200
 
 
-# ----------------------------------------------------------------------
-# MedTech / Everglades helpers (shared — both have a ledger table)
-# ----------------------------------------------------------------------
 def _get_ledger_dept_entries(dept):
     Ledger = LEDGER_MODELS[dept]
 
@@ -348,7 +315,6 @@ def _get_ledger_dept_entries(dept):
     if per_page < 1: per_page = 1
     if per_page > 1000: per_page = 1000
 
-    # Salary / Corpus Fund rows posted by Corporate for this dept
     wants_posted = (category == "") or (category in POSTED_CATS)
 
     base_query = FinanceEntry.query.filter(
@@ -436,6 +402,8 @@ def _get_ledger_dept_entries(dept):
             "balance": float(le.balance or 0), "_type": "ledger",
             "payment_type": le.payment_type,
             "created_at": le.created_at.isoformat() if le.created_at else None,
+            "apartment_id": None,
+            "manual_apartment_name": None,
         })
 
     combined.sort(key=lambda x: (x["entry_date"], x["id"]), reverse=True)
@@ -509,7 +477,6 @@ def _get_ledger_dept_summary(dept):
 
 
 def _summarize_items(dept, all_items, extra=None):
-    """Build the standard summary payload from a flat list of items."""
     total_income = sum(i["amount"] for i in all_items if i["entry_type"] == "Income")
     total_expenses = sum(i["amount"] for i in all_items if i["entry_type"] == "Expenses")
     total_capital = sum(i["amount"] for i in all_items if i["entry_type"] == "Capital")
@@ -548,9 +515,6 @@ def _summarize_items(dept, all_items, extra=None):
     return payload
 
 
-# ----------------------------------------------------------------------
-# Department options
-# ----------------------------------------------------------------------
 @superadmin_bp.route("/departments/<department>/options", methods=["GET"])
 @role_required("SuperAdmin")
 def department_options(department):
@@ -575,9 +539,6 @@ def department_options(department):
     return jsonify(response), 200
 
 
-# ----------------------------------------------------------------------
-# Caredx helpers — paid_to_other_labs counts as an expense
-# ----------------------------------------------------------------------
 def _get_caredx_entries_and_summary(for_summary=False):
     start_date = _parse_date(request.args.get("start_date"))
     end_date = _parse_date(request.args.get("end_date"))
@@ -653,6 +614,7 @@ def _get_caredx_entries_and_summary(for_summary=False):
                 else:
                     who = s.employee_name or "employee"
                     row_remarks = f"Salary for {who} - {s.remarks or ''}".rstrip(" -")
+
                 salary_items.append({
                     "id": -s.id,
                     "expense_date": s.entry_date.isoformat(),
@@ -670,6 +632,9 @@ def _get_caredx_entries_and_summary(for_summary=False):
                     "purpose": s.remarks,
                     "vehicle_type": s.vehicle_type,
                     "payment_type": s.payment_type,
+                    "apartment_id": s.apartment_id,
+                    "manual_apartment_name": s.manual_apartment_name,
+                    "apartment_name": s.apartment.apartment_name if s.apartment else s.manual_apartment_name,
                     "_isSalary": not is_corpus,
                     "_isCorpus": is_corpus,
                 })
@@ -784,9 +749,6 @@ def _get_caredx_entries_and_summary(for_summary=False):
     }
 
 
-# ----------------------------------------------------------------------
-# Department entries
-# ----------------------------------------------------------------------
 @superadmin_bp.route("/departments/<string:dept>/entries", methods=["GET"])
 @role_required("SuperAdmin")
 def dept_entries(dept):
@@ -798,7 +760,6 @@ def dept_entries(dept):
     if dept in LEDGER_MODELS:
         return _get_ledger_dept_entries(dept)
 
-    # Generic department (IT, IT Sales, PCM, Dental, Admin, R&D, Corporate...)
     start_date = _parse_date(request.args.get("start_date"))
     end_date = _parse_date(request.args.get("end_date"))
     search = (request.args.get("search") or "").strip()
@@ -810,15 +771,11 @@ def dept_entries(dept):
     if per_page < 1: per_page = 1
     if per_page > 1000: per_page = 1000
 
-    # Includes Corporate-posted salary / corpus fund rows whose
-    # exec_department == dept, and (for Corporate) excludes those posted
-    # for other departments.
     q = FinanceEntry.query.filter(_dept_scope_filter(dept))
     if start_date: q = q.filter(FinanceEntry.entry_date >= start_date)
     if end_date: q = q.filter(FinanceEntry.entry_date <= end_date)
     if category: q = q.filter(FinanceEntry.category == category)
     if revenue_type:
-        # revenue_type doesn't apply to salary / corpus rows, so keep them visible
         q = q.filter(
             or_(
                 FinanceEntry.revenue_type == revenue_type,
@@ -852,9 +809,6 @@ def dept_entries(dept):
     }), 200
 
 
-# ----------------------------------------------------------------------
-# Department summary
-# ----------------------------------------------------------------------
 @superadmin_bp.route("/departments/<string:dept>/summary", methods=["GET"])
 @role_required("SuperAdmin")
 def dept_summary(dept):
@@ -894,9 +848,6 @@ def dept_summary(dept):
     return jsonify(payload), 200
 
 
-# ----------------------------------------------------------------------
-# Excel export
-# ----------------------------------------------------------------------
 @superadmin_bp.route("/departments/<string:dept>/export", methods=["GET"])
 @role_required("SuperAdmin")
 def export_dept(dept):
@@ -933,67 +884,117 @@ def export_dept(dept):
         buf,
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         as_attachment=True,
-        download_name=f"{dept}_{start_date or 'all'}_{end_date or 'all'}.xlsx",
+        download_name=f"{dept}_entries_{start_date or 'all'}_to_{end_date or 'all'}.xlsx",
     )
 
 
-# ----------------------------------------------------------------------
-# Excel import
-# ----------------------------------------------------------------------
-@superadmin_bp.route("/departments/<string:dept>/import", methods=["POST"])
+# ==========================================
+# Apartments module — SuperAdmin view
+# ==========================================
+def _pick_attr(obj, *names, default=None):
+    """Return the first non-None attribute from obj across candidate names."""
+    for name in names:
+        val = getattr(obj, name, None)
+        if val is not None:
+            return val
+    return default
+@superadmin_bp.route("/apartments", methods=["GET"])
 @role_required("SuperAdmin")
-def import_dept(dept):
-    if dept not in VALID_DEPARTMENTS:
-        return jsonify({"message": "Unknown department.", "errors": []}), 404
+def list_apartments():
+    department = (request.args.get("department") or "").strip()
 
-    if "file" not in request.files:
-        return jsonify({"message": "No file uploaded.", "errors": []}), 400
-    file = request.files["file"]
-    if not file.filename:
-        return jsonify({"message": "Empty filename.", "errors": []}), 400
-    if not (file.filename.lower().endswith(".xlsx") or file.filename.lower().endswith(".xlsm")):
-        return jsonify({"message": "Only .xlsx or .xlsm files are supported.", "errors": []}), 400
+    query = OrganizationAssignment.query
+    
+    if department:
+        # ✅ FIX: Check BOTH department and department_type to handle "Care Dx" vs "Caredx"
+        query = query.filter(
+            or_(
+                OrganizationAssignment.department_type.ilike(department),
+                OrganizationAssignment.department.ilike(department)
+            )
+        )
 
-    user_id = get_jwt_identity()
-    user = User.query.get(user_id) if user_id else None
-    generated_by = user.name if user else None
+    assignments = query.order_by(OrganizationAssignment.created_at.desc()).all()
 
-    try:
-        if dept == "Caredx":
-            parse_result = parse_lab_entries_workbook(file)
-            if isinstance(parse_result, tuple) and len(parse_result) == 3:
-                lab_rows, expense_rows, errors = parse_result
-            elif isinstance(parse_result, tuple) and len(parse_result) == 2:
-                lab_rows, expense_rows = parse_result
-                errors = []
-            else:
-                lab_rows, expense_rows, errors = [], [], []
+    total_patients = 0
+    total_amount = 0.0
+    departments_set = set()
+    apartments_payload = []
 
-            imported = 0
-            for row in lab_rows:
-                db.session.add(CaredxLabEntry(**row))
-                imported += 1
-            for row in expense_rows:
-                db.session.add(CaredxExpense(**row))
-                imported += 1
-            db.session.commit()
-        else:
-            parse_result = parse_finance_entries_workbook(file)
-            if isinstance(parse_result, tuple) and len(parse_result) == 2:
-                rows, errors = parse_result
-            else:
-                rows, errors = [], []
+    for assignment in assignments:
+        org = assignment.organization
+        if not org:
+            continue # Skip orphaned records
+        
+        patients = []
 
-            imported = 0
-            for row in rows:
-                row.setdefault("department", dept)
-                if generated_by and "generated_by" not in row:
-                    row["generated_by"] = generated_by
-                db.session.add(FinanceEntry(**row))
-                imported += 1
-            db.session.commit()
+        # 1. Fetch CareDx Lab Entries
+        lab_entries = (
+            CaredxLabEntry.query
+            .filter(CaredxLabEntry.apartment_id == assignment.id)
+            .all()
+        )
+        for le in lab_entries:
+            patients.append({
+                "id": f"lab-{le.id}",
+                "name": le.patient_name or "—",
+                "department": assignment.department_type or "—",
+                "employee_name": le.employee_name,
+                "amount": float(le.total_amount_paid or 0),
+                "registration_date": le.entry_date.isoformat() if le.entry_date else None,
+                "status": "Registered",
+            })
 
-        return jsonify({"imported": imported, "errors": errors or []}), 200
-    except Exception as e:
-        db.session.rollback()
-        return jsonify({"message": f"Import failed: {str(e)}", "errors": []}), 400
+        # 2. Fetch Standard Finance Entries
+        fin_entries = (
+            FinanceEntry.query
+            .filter(FinanceEntry.apartment_id == assignment.id)
+            .all()
+        )
+        for fe in fin_entries:
+            patients.append({
+                "id": f"fin-{fe.id}",
+                "name": fe.patient_name or fe.client_name or "—",
+                "department": assignment.department_type or "—",
+                "employee_name": fe.employee_name or fe.generated_by or "—",
+                "amount": float(fe.amount or 0),
+                "registration_date": fe.entry_date.isoformat() if fe.entry_date else None,
+                "status": "Registered",
+            })
+
+        patients.sort(key=lambda x: x["registration_date"] or "", reverse=True)
+
+        patient_count = len(patients)
+        patient_amount = sum(p["amount"] for p in patients)
+        total_patients += patient_count
+        total_amount += patient_amount
+
+        dept_value = assignment.department_type or "Unassigned"
+        departments_set.add(dept_value)
+
+        apartments_payload.append({
+            "id": assignment.id,
+            "organization_name": org.organization_name or "—",
+            "organization_type": org.organization_type or "—",
+            "address": org.address or "—",
+            "city": org.city or "—",
+            "state": org.state or "—",
+            "phone_number": org.phone_number or "—",
+            "primaria_account_manager": assignment.primaria_account_manager or "—",
+            "transaction_owner": assignment.transaction_owner or "—",
+            "department_type": dept_value,
+            "patient_count": patient_count,
+            "patient_amount": patient_amount,
+            "patients": patients,
+        })
+
+    return jsonify({
+        "apartments": apartments_payload,
+        "summary": {
+            # ✅ FIX: Use len(apartments_payload) instead of len(assignments)
+            "total_apartments": len(apartments_payload),
+            "total_patients": total_patients,
+            "total_amount": total_amount,
+            "departments_covered": len(departments_set),
+        },
+    }), 200

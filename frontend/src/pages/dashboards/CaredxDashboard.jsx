@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import toast from "react-hot-toast";
 import {
   Upload, Download, Plus, RefreshCw, Filter, Wallet, CreditCard, Landmark,
-  TrendingUp, TrendingDown, RotateCcw,
+  TrendingUp, TrendingDown, RotateCcw, Building2, // <-- ADDED Building2
 } from "lucide-react";
 
 import Navbar from "../../components/Navbar.jsx";
@@ -13,6 +13,7 @@ import CaredxLabEntryForm from "../../components/CaredxLabEntryForm.jsx";
 import CaredxExpenseTable from "../../components/CaredxExpenseTable.jsx";
 import CaredxExpenseForm from "../../components/CaredxExpenseForm.jsx";
 import Pagination from "../../components/Pagination.jsx";
+import ApartmentManagerModal from "../../components/ApartmentManagerModal.jsx"; // <-- ADDED
 import api from "../../api/axios.js";
 
 const ROLE_COLOR = "#be185d";
@@ -90,12 +91,13 @@ export default function CaredxDashboard() {
   const [expenseFormOpen, setExpenseFormOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState(null);
 
-  // Salary entries are fetched and merged into the Expenses table (no separate section).
-  const [salaryEntries, setSalaryEntries] = useState([]);
+  // NEW: Apartment Modal state
+  const [showApartmentModal, setShowApartmentModal] = useState(false);
 
-  // -------------------------------------------------------------------------
-  // Shared API params
-  // -------------------------------------------------------------------------
+  const [salaryEntries, setSalaryEntries] = useState([]);
+    const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
+     const currentUserDepartment = currentUser.department;
+
   const dateParams = {};
   if (startDate) dateParams.start_date = startDate;
   if (endDate) dateParams.end_date = endDate;
@@ -168,9 +170,6 @@ export default function CaredxDashboard() {
 
   useEffect(() => { refetchAll(); }, [refetchAll]);
 
-  // -------------------------------------------------------------------------
-  // Normalize salary entries so they look like expense rows
-  // -------------------------------------------------------------------------
   const normalizedSalaryEntries = useMemo(() => {
     return salaryEntries.map((s, idx) => ({
       id: s.id ?? `salary-${idx}-${s.entry_date || s.expense_date || ""}`,
@@ -186,9 +185,6 @@ export default function CaredxDashboard() {
     }));
   }, [salaryEntries]);
 
-  // -------------------------------------------------------------------------
-  // Filtering
-  // -------------------------------------------------------------------------
   const filteredLabEntries = labEntries.filter((e) => {
     if (typeFilter === "Expenses") return false;
     if (selectedCategory) {
@@ -197,13 +193,11 @@ export default function CaredxDashboard() {
     return true;
   });
 
-  // Salaries are expenses → merged in here. No separate Salary & Payrolls section.
   const filteredExpenses = useMemo(() => {
     if (typeFilter === "Income") return [];
 
     const parts = [];
 
-    // Regular (non-salary) expenses
     if (selectedCategory !== "Salary & Payrolls") {
       expenses.forEach((e) => {
         if (selectedCategory && e.category !== selectedCategory) return;
@@ -211,7 +205,6 @@ export default function CaredxDashboard() {
       });
     }
 
-    // Salary entries — treated as expenses
     if (!selectedCategory || selectedCategory === "Salary & Payrolls") {
       parts.push(...normalizedSalaryEntries);
     }
@@ -225,9 +218,6 @@ export default function CaredxDashboard() {
   const expenseTotalPages = Math.max(1, Math.ceil(filteredExpenses.length / PAGE_SIZE));
   const paginatedExpenses = filteredExpenses.slice((expensePage - 1) * PAGE_SIZE, expensePage * PAGE_SIZE);
 
-  // -------------------------------------------------------------------------
-  // Filter Handlers
-  // -------------------------------------------------------------------------
   const updateDatesFromQuarterYear = (q, y) => {
     let start, end;
     if (q === "Q1") { start = `${y}-01-01`; end = `${y}-03-31`; }
@@ -353,7 +343,6 @@ export default function CaredxDashboard() {
 
   const openNewExpense = () => { setEditingExpense(null); setExpenseFormOpen(true); };
 
-  // Salary rows cannot be edited/deleted from this dashboard.
   const openEditExpense = (expense) => {
     if (expense?._isSalary) {
       toast.error("Salary entries can only be edited from Corporate Management.");
@@ -380,9 +369,6 @@ export default function CaredxDashboard() {
     }
   };
 
-  // -------------------------------------------------------------------------
-  // Categories Panel
-  // -------------------------------------------------------------------------
   const renderCategoryPanel = () => (
     <div className="card" style={{ marginBottom: 16 }}>
       <p className="section-title" style={{ marginBottom: 12 }}>Categories</p>
@@ -435,9 +421,6 @@ export default function CaredxDashboard() {
     </div>
   );
 
-  // -------------------------------------------------------------------------
-  // Render
-  // -------------------------------------------------------------------------
   return (
     <div className="page">
       <Navbar title="Caredx Dashboard" roleColor={ROLE_COLOR} />
@@ -498,6 +481,17 @@ export default function CaredxDashboard() {
             <button type="button" onClick={handleLabExport} className="btn btn-secondary">
               <Download size={16} /> Export CSV
             </button>
+            
+            {/* ADDED: Add Apartments Button */}
+            <button
+              type="button"
+              onClick={() => setShowApartmentModal(true)}
+              className="btn btn-secondary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              <Building2 size={16} /> Add Apartments
+            </button>
+
             <button type="button" onClick={openNewLabEntry} className="btn btn-primary">
               <Plus size={16} /> Add Entry
             </button>
@@ -640,6 +634,13 @@ export default function CaredxDashboard() {
 
       <CaredxLabEntryForm open={labFormOpen} onClose={() => setLabFormOpen(false)} onSaved={refetchAll} editingEntry={editingLabEntry} />
       <CaredxExpenseForm open={expenseFormOpen} onClose={() => setExpenseFormOpen(false)} onSaved={refetchAll} editingExpense={editingExpense} />
+      
+      {/* ADDED: Apartment Modal */}
+      <ApartmentManagerModal
+        open={showApartmentModal}
+        onClose={() => setShowApartmentModal(false)}
+        currentUserDepartment={currentUserDepartment} // <--- ADD THIS
+      />
     </div>
   );
 }

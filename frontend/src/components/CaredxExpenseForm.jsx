@@ -14,6 +14,8 @@ const emptyForm = () => ({
   employee_name: "",
   purpose: "",
   vehicle_type: "",
+  apartment_id: "",
+  manual_apartment_name: "",
 });
 
 const CATEGORIES = [
@@ -32,8 +34,21 @@ export default function CaredxExpenseForm({ open, onClose, onSaved, editingExpen
   const [form, setForm] = useState(emptyForm());
   const [saving, setSaving] = useState(false);
 
+  // Organization state
+  const [apartments, setApartments] = useState([]);
+  const [apartmentsLoading, setApartmentsLoading] = useState(false);
+
   useEffect(() => {
     if (!open) return;
+
+    // Fetch apartments/organizations
+    setApartmentsLoading(true);
+    api.get("/apartments")
+      .then((res) => setApartments(res.data.apartments || []))
+      .catch(() => toast.error("Failed to load organizations."))
+      .finally(() => setApartmentsLoading(false));
+
+    // Populate form
     if (editingExpense) {
       setForm({
         expense_date: editingExpense.expense_date,
@@ -43,6 +58,12 @@ export default function CaredxExpenseForm({ open, onClose, onSaved, editingExpen
         employee_name: editingExpense.employee_name || "",
         purpose: editingExpense.purpose || "",
         vehicle_type: editingExpense.vehicle_type || "",
+        apartment_id: editingExpense.apartment_id
+          ? String(editingExpense.apartment_id)
+          : editingExpense.manual_apartment_name
+          ? "Others"
+          : "",
+        manual_apartment_name: editingExpense.manual_apartment_name || "",
       });
     } else {
       setForm(emptyForm());
@@ -56,7 +77,14 @@ export default function CaredxExpenseForm({ open, onClose, onSaved, editingExpen
   const isBlockedCategory = isSalaryCategory || isCorpusFund;
 
   const handleChange = (e) => {
-    setForm({ ...form, [e.target.name]: e.target.value });
+    const { name, value } = e.target;
+    setForm((prev) => {
+      const next = { ...prev, [name]: value };
+      if (name === "apartment_id" && value !== "Others") {
+        next.manual_apartment_name = "";
+      }
+      return next;
+    });
   };
 
   const handleSubmit = async (e) => {
@@ -86,13 +114,30 @@ export default function CaredxExpenseForm({ open, onClose, onSaved, editingExpen
       return;
     }
 
+    // Validate Organization
+    if (!form.apartment_id) {
+      toast.error("Please select an organization.");
+      return;
+    }
+    if (form.apartment_id === "Others" && !form.manual_apartment_name.trim()) {
+      toast.error("Please enter the organization / location name.");
+      return;
+    }
+
+    // Format payload for backend
+    const payload = {
+      ...form,
+      apartment_id: form.apartment_id === "Others" ? null : Number(form.apartment_id),
+      manual_apartment_name: form.apartment_id === "Others" ? form.manual_apartment_name.trim() : null,
+    };
+
     setSaving(true);
     try {
       if (editingExpense) {
-        await api.put(`/caredx/expenses/${editingExpense.id}`, form);
+        await api.put(`/caredx/expenses/${editingExpense.id}`, payload);
         toast.success("Expense updated.");
       } else {
-        await api.post("/caredx/expenses", form);
+        await api.post("/caredx/expenses", payload);
         toast.success("Expense added.");
       }
       onSaved();
@@ -172,6 +217,41 @@ export default function CaredxExpenseForm({ open, onClose, onSaved, editingExpen
               ))}
             </select>
           </div>
+
+          {/* Organization Dropdown */}
+          {!isBlockedCategory && (
+            <div className="form-group">
+              <label className="form-label">Select Organization name <span style={{ color: "red" }}>*</span></label>
+              <select
+                name="apartment_id"
+                value={form.apartment_id}
+                onChange={handleChange}
+                className="form-control"
+                required
+                disabled={apartmentsLoading}
+              >
+                <option value="">Select a saved organization</option>
+                {apartments.map((apt) => (
+                  <option key={apt.id} value={String(apt.id)}>
+                    {apt.organization_name} — {apt.city}
+                  </option>
+                ))}
+                <option value="Others">Others</option>
+              </select>
+              {form.apartment_id === "Others" && (
+                <input
+                  type="text"
+                  name="manual_apartment_name"
+                  value={form.manual_apartment_name}
+                  onChange={handleChange}
+                  placeholder="Organization / Location Name"
+                  className="form-control"
+                  style={{ marginTop: 8 }}
+                  required
+                />
+              )}
+            </div>
+          )}
 
           {/* Blocked Category Message */}
           {isBlockedCategory && (

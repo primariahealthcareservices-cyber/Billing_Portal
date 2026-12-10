@@ -14,18 +14,15 @@ ROLES = [
     "ResearchDevelopment", "Dental", "SalesEnterprise", "Everglades",
 ]
 
-# "Corpus Fund" as an ENTRY TYPE is used only for the row that lands in the
-# TARGET department (IT, IT Sales, PCM ...). Corporate itself records the same
-# money as an Expenses entry with category "Corpus Fund".
 ENTRY_TYPES = ["Income", "Expenses", "Capital", "Corpus Fund"]
 
 # ---------- PAYMENT TYPES ----------
-# "Cash + UPI" is used by Caredx lab entries to record split payments.
 PAYMENT_TYPES = ["UPI", "Cash", "Card", "Cheque", "NEFT", "Cash + UPI"]
-# ---------- STANDARD CATEGORIES (used by ALL departments for Income & Expenses) ----------
+
+# ---------- STANDARD CATEGORIES ----------
 STANDARD_CATEGORIES = [
     "Salary & Payrolls",
-    "Corpus Fund",              # Corporate: Expenses -> Corpus Fund
+    "Corpus Fund",
     "Referrals & Deposits",
     "Products & Innovation",
     "General Operations",
@@ -47,10 +44,6 @@ SALARY_CATEGORY = "Salary & Payrolls"
 CORPUS_FUND_CATEGORY = "Corpus Fund"
 CORPUS_FUND_TYPE = "Corpus Fund"
 
-
-# ---------- DEPARTMENT DISPLAY LABELS ----------
-# Internal department keys (stored in the DB / used in URLs) -> friendly names
-# shown in the UI (e.g. the "Exec Dept" column). Edit this dict to rename.
 DEPARTMENT_LABELS = {
     "Corporate": "Corporate Management",
     "Adminstrationfunctionalunit": "Office Administration",
@@ -65,26 +58,19 @@ DEPARTMENT_LABELS = {
     "SalesEnterprise": "Sales Enterprise",
 }
 
-
 def dept_label(key):
-    """Friendly display name for a department key (falls back to the key)."""
     if not key:
         return key
     return DEPARTMENT_LABELS.get(key, key)
 
-
 def _build_categories():
-    """Return a fresh dict of {Income, Expenses, Capital} lists."""
     return {
         "Income": list(STANDARD_CATEGORIES),
         "Expenses": list(STANDARD_CATEGORIES),
         "Capital": list(CAPITAL_CATEGORIES),
     }
 
-
-# ---------- DEPARTMENT_CONFIG ----------
 DEPARTMENT_CONFIG = {
-    # =================== IT ===================
     "IT": {
         "entry_types": ["Income", "Expenses", "Capital"],
         "categories": _build_categories(),
@@ -100,8 +86,6 @@ DEPARTMENT_CONFIG = {
         "show_gst_tax": False,
         "show_tax_invoice_number": False,
     },
-
-    # =================== IT Sales ===================
     "IT Sales": {
         "entry_types": ["Income", "Expenses", "Capital"],
         "categories": _build_categories(),
@@ -117,8 +101,6 @@ DEPARTMENT_CONFIG = {
         "show_gst_tax": True,
         "show_tax_invoice_number": True,
     },
-
-    # =================== Dental ===================
     "Dental": {
         "entry_types": ["Income", "Expenses", "Capital"],
         "categories": _build_categories(),
@@ -136,8 +118,6 @@ DEPARTMENT_CONFIG = {
         "is_salary_category": SALARY_CATEGORY,
         "exec_departments": ["Dental"],
     },
-
-    # =================== Caredx ===================
     "Caredx": {
         "entry_types": ["Income", "Expenses", "Capital"],
         "categories": _build_categories(),
@@ -153,8 +133,6 @@ DEPARTMENT_CONFIG = {
         "show_gst_tax": False,
         "show_tax_invoice_number": False,
     },
-
-    # =================== PCM ===================
     "PCM": {
         "entry_types": ["Income", "Expenses", "Capital"],
         "categories": _build_categories(),
@@ -170,8 +148,6 @@ DEPARTMENT_CONFIG = {
         "show_gst_tax": False,
         "show_tax_invoice_number": False,
     },
-
-    # =================== MedTech ===================
     "MedTech": {
         "entry_types": ["Income", "Expenses", "Capital"],
         "categories": _build_categories(),
@@ -187,8 +163,6 @@ DEPARTMENT_CONFIG = {
         "show_gst_tax": True,
         "show_tax_invoice_number": True,
     },
-
-    # =================== Everglades (Pharmacy) ===================
     "Everglades": {
         "entry_types": ["Income", "Expenses", "Capital"],
         "categories": _build_categories(),
@@ -204,8 +178,6 @@ DEPARTMENT_CONFIG = {
         "show_gst_tax": True,
         "show_tax_invoice_number": True,
     },
-
-    # =================== Corporate ===================
     "Corporate": {
         "entry_types": ["Income", "Expenses", "Capital"],
         "categories": _build_categories(),
@@ -226,8 +198,6 @@ DEPARTMENT_CONFIG = {
             "PCM", "Dental", "Adminstrationfunctionalunit", "Everglades"
         ],
     },
-
-    # =================== Office Administration ===================
     "Adminstrationfunctionalunit": {
         "entry_types": ["Income", "Expenses", "Capital"],
         "categories": _build_categories(),
@@ -244,8 +214,6 @@ DEPARTMENT_CONFIG = {
         "show_tax_invoice_number": False,
         "is_salary_category": SALARY_CATEGORY,
     },
-
-    # =================== Research & Development ===================
     "ResearchDevelopment": {
         "entry_types": ["Income", "Expenses", "Capital"],
         "categories": _build_categories(),
@@ -279,6 +247,9 @@ class User(db.Model):
     temp_otp = db.Column(db.String(10), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     entries = db.relationship("FinanceEntry", backref="creator", lazy=True)
+    
+    # Relationship to organization assignments
+    assignments = db.relationship("OrganizationAssignment", backref="user", lazy=True, cascade="all, delete-orphan")
 
     def set_password(self, raw_password):
         self.password_hash = generate_password_hash(raw_password)
@@ -295,6 +266,75 @@ class User(db.Model):
             "department": self.department,
             "is_active": self.is_active,
             "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+# ---------- Organization Master Model ----------
+class Organization(db.Model):
+    __tablename__ = "organization"
+
+    id = db.Column(db.Integer, primary_key=True)
+    organization_type = db.Column(db.String(100))
+    organization_name = db.Column(db.String(255))
+    address = db.Column(db.String(255))
+    city = db.Column(db.String(100))
+    state = db.Column(db.String(100))
+    phone_number = db.Column(db.String(50))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    department_type = db.Column(db.String(100))
+    primaria_account_manager = db.Column(db.String(100))
+    transaction_owner = db.Column(db.String(100))
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "organization_type": self.organization_type,
+            "organization_name": self.organization_name,
+            "address": self.address,
+            "city": self.city,
+            "state": self.state,
+            "phone_number": self.phone_number,
+            "department_type": self.department_type,
+            "primaria_account_manager": self.primaria_account_manager,
+            "transaction_owner": self.transaction_owner,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+# ---------- Organization Assignment Model ----------
+class OrganizationAssignment(db.Model):
+    __tablename__ = "organization_assignments"
+    id = db.Column(db.Integer, primary_key=True)
+    
+    organization_id = db.Column(db.Integer, db.ForeignKey("organization.id"), nullable=False)
+    
+    department = db.Column(db.String(100), nullable=False)
+    department_type = db.Column(db.String(100), nullable=False)
+    primaria_account_manager = db.Column(db.String(255), nullable=False)
+    transaction_owner = db.Column(db.String(255), nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    organization = db.relationship("Organization", backref="assignments")
+
+    def to_dict(self):
+        org = self.organization
+        return {
+            "id": self.id,
+            "organization_id": self.organization_id,
+            "organization_type": org.organization_type if org else "—",
+            "organization_name": org.organization_name if org else "—",
+            "address": org.address if org else "—",
+            "city": org.city if org else "—",
+            "state": org.state if org else "—",
+            "phone_number": org.phone_number if org else "—",
+            "department": self.department,
+            "department_type": self.department_type,
+            "primaria_account_manager": self.primaria_account_manager,
+            "transaction_owner": self.transaction_owner,
         }
 
 
@@ -334,6 +374,11 @@ class FinanceEntry(db.Model):
     invoice_filename = db.Column(db.String(255), nullable=True)
     invoice_original_name = db.Column(db.String(255), nullable=True)
     invoice_mimetype = db.Column(db.String(100), nullable=True)
+
+    # --- NEW ORGANIZATION ASSIGNMENT COLUMNS ---
+    apartment_id = db.Column(db.Integer, db.ForeignKey("organization_assignments.id"), nullable=True, index=True)
+    manual_apartment_name = db.Column(db.String(150), nullable=True)
+    assignment = db.relationship("OrganizationAssignment", backref="entries", lazy="joined")
 
     entry_date = db.Column(db.Date, nullable=False)
     created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
@@ -378,6 +423,10 @@ class FinanceEntry(db.Model):
             "purpose": self.purpose,
             "team": self.team,
             "remarks": self.remarks,
+            # --- NEW ORGANIZATION ASSIGNMENT COLUMNS ---
+            "apartment_id": self.apartment_id,
+            "manual_apartment_name": self.manual_apartment_name,
+            "apartment_name": self.assignment.organization.organization_name if self.assignment else self.manual_apartment_name,
             "invoice_url": f"/api/files/invoices/{self.invoice_filename}" if self.invoice_filename else None,
             "invoice_original_name": self.invoice_original_name,
             "invoice_mimetype": self.invoice_mimetype,
@@ -391,16 +440,11 @@ class FinanceEntry(db.Model):
 
 
 # ===========================================================================
-# ✅ AUTOMATIC EVENT LISTENERS (No need to edit every route file!)
+# ✅ AUTOMATIC EVENT LISTENERS
 # ===========================================================================
 @event.listens_for(FinanceEntry, 'before_insert')
 @event.listens_for(FinanceEntry, 'before_update')
 def auto_assign_payment_type(mapper, connection, target):
-    """
-    Automatically extracts 'payment_type' from the incoming Flask request
-    and assigns it to the model before saving.
-    Works for JSON, FormData, and batch inserts.
-    """
     if not has_request_context():
         return
 
@@ -421,6 +465,7 @@ def auto_assign_payment_type(mapper, connection, target):
 
     if ptype:
         target.payment_type = str(ptype).strip()
+
 # ===========================================================================
 
 
@@ -533,18 +578,16 @@ class CaredxLabEntry(db.Model):
     referral_by = db.Column(db.String(150), nullable=True)
     referral_amount = db.Column(db.Numeric(14, 2), nullable=False, default=0)
     sales = db.Column(db.Numeric(14, 2), nullable=False, default=0)
-
-    # Payment type for the main "Total Amount Paid" (Cash / UPI / Cash + UPI / Card)
     payment_type = db.Column(db.String(20), nullable=True)
-
-    # Payment type for the "Referral Amount" (Cash / UPI / Cash + UPI / Card)
     referral_payment_type = db.Column(db.String(20), nullable=True)
     referral_cash = db.Column(db.Numeric(14, 2), nullable=False, default=0)
     referral_online = db.Column(db.Numeric(14, 2), nullable=False, default=0)
-
     created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    apartment_id = db.Column(db.Integer, db.ForeignKey("organization_assignments.id"), nullable=True)
+    manual_apartment_name = db.Column(db.String(150), nullable=True)
 
     def to_dict(self):
         return {
@@ -567,13 +610,12 @@ class CaredxLabEntry(db.Model):
             "referral_payment_type": self.referral_payment_type,
             "referral_cash": float(self.referral_cash or 0),
             "referral_online": float(self.referral_online or 0),
+            "apartment_id": self.apartment_id,
+            "manual_apartment_name": self.manual_apartment_name,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
 
-
 # ---------- CaredxExpense model ----------
-# ⚠️  THIS BLOCK WAS ACCIDENTALLY MISSING FROM THE LAST PASTE — it is what
-#     `routes/caredx.py` and `migrate_all_categories()` were failing to import.
 class CaredxExpense(db.Model):
     __tablename__ = "caredx_expenses"
     id = db.Column(db.Integer, primary_key=True)
@@ -589,6 +631,9 @@ class CaredxExpense(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+    apartment_id = db.Column(db.Integer, db.ForeignKey("organization_assignments.id"), nullable=True)
+    manual_apartment_name = db.Column(db.String(150), nullable=True)
+
     def to_dict(self):
         return {
             "id": self.id,
@@ -600,9 +645,10 @@ class CaredxExpense(db.Model):
             "employee_name": self.employee_name,
             "purpose": self.purpose,
             "vehicle_type": self.vehicle_type,
+            "apartment_id": self.apartment_id,
+            "manual_apartment_name": self.manual_apartment_name,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
-
 
 # ---------- SalesEnterpriseKPI model ----------
 class SalesEnterpriseKPI(db.Model):
@@ -668,15 +714,12 @@ class Notification(db.Model):
 
 
 # ===========================================================================
-# SCHEMA SYNC
+# ✅ SCHEMA SYNC - Adds missing columns automatically
 # ===========================================================================
 def ensure_schema_columns():
-    """Add any missing columns to existing tables. MySQL-safe, idempotent."""
     from sqlalchemy import text
-
     required_columns = [
         ("users", "temp_otp", "VARCHAR(10) NULL"),
-
         ("finance_entries", "sub_category",           "VARCHAR(60) NULL"),
         ("finance_entries", "fund_category",          "VARCHAR(50) NULL"),
         ("finance_entries", "base_amount",            "DECIMAL(14,2) NULL"),
@@ -696,6 +739,8 @@ def ensure_schema_columns():
         ("finance_entries", "invoice_mimetype",       "VARCHAR(100) NULL"),
         ("finance_entries", "extra_data",             "JSON NULL"),
         ("finance_entries", "linked_entry_id",        "INT NULL"),
+        ("finance_entries", "apartment_id",           "INT NULL"),
+        ("finance_entries", "manual_apartment_name",  "VARCHAR(150) NULL"),
 
         ("caredx_expenses", "referral_amount", "DECIMAL(14,2) NOT NULL DEFAULT 0"),
         ("caredx_expenses", "employee_name",   "VARCHAR(150) NULL"),
@@ -756,15 +801,7 @@ def ensure_schema_columns():
         print(f"✅ Schema sync complete — {added} column(s) added.")
 
 
-# ===========================================================================
-# Ensure entry_type column is VARCHAR (not ENUM) so "Corpus Fund" is accepted
-# ===========================================================================
 def ensure_entry_type_is_varchar():
-    """
-    Older schemas created entry_type as ENUM('Income','Expenses','Capital').
-    Those reject the 'Corpus Fund' value → MySQL 1265 → 500.
-    This converts the column to VARCHAR(20) once. Idempotent.
-    """
     from sqlalchemy import text
     try:
         col_type = db.session.execute(
@@ -790,15 +827,7 @@ def ensure_entry_type_is_varchar():
         print(f"⚠️  Could not convert entry_type column: {exc}")
 
 
-# ===========================================================================
-# Ensure users.role column is VARCHAR (not ENUM)
-# ===========================================================================
 def ensure_user_role_is_varchar():
-    """
-    Older schemas created users.role as ENUM('SuperAdmin','admin', ...) which
-    rejects any new role (e.g. 'Everglades', 'SalesEnterprise') with
-    MySQL 1265 'Data truncated for column role'.
-    """
     from sqlalchemy import text
     try:
         col_type = db.session.execute(
@@ -831,14 +860,11 @@ LEGACY_CATEGORY_MAP = {
     "Payroll Salaries": SALARY_CATEGORY,
     "Personnel & Payroll": SALARY_CATEGORY,
     "R&D Salaries": SALARY_CATEGORY,
-
     "Travel & Entertainment": "Travel & Hospitality",
     "Travel & Entertainment (T&E)": "Travel & Hospitality",
     "Travel and Mileage Reimbursement": "Travel & Hospitality",
-
     "Marketing": "Marketing & Promos",
     "Marketing Expenses": "Marketing & Promos",
-
     "Assets & Infra Cost": "Products & Innovation",
     "Supplies & Equipments": "Products & Innovation",
     "Supplies and Equipments": "Products & Innovation",
@@ -855,7 +881,6 @@ LEGACY_CATEGORY_MAP = {
     "Wholesales": "Products & Innovation",
     "B2B Revenue": "Products & Innovation",
     "B2C Revenue": "Products & Innovation",
-
     "Office Management": "General Operations",
     "Facilities & Overhead": "General Operations",
     "Clinical Overhead": "General Operations",
@@ -877,7 +902,6 @@ LEGACY_CATEGORY_MAP = {
     "Regulatory and Risk Management": "General Operations",
     "Outsourced Services": "General Operations",
     "Innovation": "General Operations",
-
     "Guest Concierge": "Camps & Events",
     "Events-Conferences-Training": "Camps & Events",
     "Camp": "Camps & Events",
@@ -886,7 +910,6 @@ LEGACY_CATEGORY_MAP = {
     "Vaccinations": "Camps & Events",
     "Consultation Fees": "Camps & Events",
     "Consulting": "Camps & Events",
-
     "Referral": "Referrals & Deposits",
     "Referrals": "Referrals & Deposits",
     "Lab": "Referrals & Deposits",
@@ -902,7 +925,6 @@ LEGACY_CATEGORY_MAP = {
     "B2B Wholesale": "Referrals & Deposits",
     "Web Services": "Referrals & Deposits",
     "Portal Services": "Referrals & Deposits",
-
     "Management Fees": "Miscellaneous",
     "Legal Governance": "Miscellaneous",
     "Legal/Administrative Expenses": "Miscellaneous",
@@ -918,41 +940,26 @@ LEGACY_CATEGORY_MAP = {
 
 
 def migrate_all_categories():
-    """One-shot migration: rewrite any legacy categories to the new standardized ones."""
     from sqlalchemy import update
     migrated = 0
     try:
         for old, new in LEGACY_CATEGORY_MAP.items():
-            if old == new:
-                continue
+            if old == new: continue
             try:
-                count = db.session.query(FinanceEntry).filter(
-                    FinanceEntry.category == old
-                ).count()
+                count = db.session.query(FinanceEntry).filter(FinanceEntry.category == old).count()
                 if count > 0:
-                    db.session.execute(
-                        update(FinanceEntry)
-                        .where(FinanceEntry.category == old)
-                        .values(category=new)
-                    )
+                    db.session.execute(update(FinanceEntry).where(FinanceEntry.category == old).values(category=new))
                     migrated += count
             except Exception as exc:
                 db.session.rollback()
                 print(f"⚠️  FinanceEntry migration skipped for '{old}': {exc}")
 
         for old, new in LEGACY_CATEGORY_MAP.items():
-            if old == new:
-                continue
+            if old == new: continue
             try:
-                count = db.session.query(CaredxExpense).filter(
-                    CaredxExpense.category == old
-                ).count()
+                count = db.session.query(CaredxExpense).filter(CaredxExpense.category == old).count()
                 if count > 0:
-                    db.session.execute(
-                        update(CaredxExpense)
-                        .where(CaredxExpense.category == old)
-                        .values(category=new)
-                    )
+                    db.session.execute(update(CaredxExpense).where(CaredxExpense.category == old).values(category=new))
                     migrated += count
             except Exception as exc:
                 db.session.rollback()
@@ -968,56 +975,11 @@ def migrate_all_categories():
         print(f"⚠️  migrate_all_categories failed: {exc}")
 
 
-class TodoTask(db.Model):
-    __tablename__ = "todo_tasks"
-    id = db.Column(db.Integer, primary_key=True)
-    task_number = db.Column(db.String(30), unique=True, nullable=False)
-    title = db.Column(db.String(255), nullable=False)
-    description = db.Column(db.Text)
-    assigned_to_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
-    assigned_department = db.Column(db.String(100))
-    assigned_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
-    assigned_date = db.Column(db.Date)
-    due_date = db.Column(db.Date)
-    priority = db.Column(db.String(20), default="medium")
-    status = db.Column(db.String(20), default="pending")
-    remarks = db.Column(db.Text)
-    attachment_data = db.Column(db.LargeBinary)
-    attachment_filename = db.Column(db.String(255))
-    attachment_mimetype = db.Column(db.String(120))
-    completed_at = db.Column(db.DateTime)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
-    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-    assigned_to = db.relationship("User", foreign_keys=[assigned_to_id])
-    assigned_by = db.relationship("User", foreign_keys=[assigned_by_id])
-    history = db.relationship("TodoTaskHistory", backref="task",
-                              cascade="all, delete-orphan")
-
-
-class TodoTaskHistory(db.Model):
-    __tablename__ = "todo_task_history"
-    id = db.Column(db.Integer, primary_key=True)
-    task_id = db.Column(db.Integer, db.ForeignKey("todo_tasks.id"), nullable=False)
-    action = db.Column(db.String(50))
-    old_value = db.Column(db.Text)
-    new_value = db.Column(db.Text)
-    changed_by_id = db.Column(db.Integer, db.ForeignKey("users.id"))
-    note = db.Column(db.Text)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
-
-    changed_by = db.relationship("User", foreign_keys=[changed_by_id])
-
-
 # ============================================================================
-# CROSS-DB MODELS — every class here has __bind_key__ = "staff"
-# so all its SQL goes to  staff_management.*  (NOT billing_portal.*)
-#
-# Requires  SQLALCHEMY_BINDS["staff"]  in config.py  (see Fix B).
+# CROSS-DB MODELS
 # ============================================================================
 
 class StaffUser(db.Model):
-    """Read-only view of staff_management.users — for dropdowns & emails."""
     __bind_key__ = "staff"
     __tablename__ = "users"
 
@@ -1031,7 +993,6 @@ class StaffUser(db.Model):
 
 
 class TodoTask(db.Model):
-    """A To-Do task — physical table is in staff_management.todo_tasks."""
     __bind_key__ = "staff"
     __tablename__ = "todo_tasks"
 
@@ -1040,12 +1001,10 @@ class TodoTask(db.Model):
     title       = db.Column(db.String(200), nullable=False)
     description = db.Column(db.Text)
 
-    # Assignee — plain integer, NO FK (avoids cross-bind FK issues)
     assigned_to_id      = db.Column(db.Integer, nullable=True)
     assigned_to_name    = db.Column(db.String(150), nullable=True)
     assigned_department = db.Column(db.String(100), nullable=True)
 
-    # Assigner — the CEO from billing_portal.users (denormalized)
     assigned_by_id    = db.Column(db.Integer, nullable=True)
     assigned_by_name  = db.Column(db.String(150), nullable=True)
     assigned_by_email = db.Column(db.String(150), nullable=True)
@@ -1053,17 +1012,10 @@ class TodoTask(db.Model):
     assigned_date = db.Column(db.Date, nullable=False)
     due_date      = db.Column(db.Date, nullable=False)
 
-    priority = db.Column(
-        db.Enum("low", "medium", "high", "urgent", name="todo_priority"),
-        nullable=False, default="medium",
-    )
-    status = db.Column(
-        db.Enum("pending", "in_progress", "completed", "cancelled", name="todo_status"),
-        nullable=False, default="pending",
-    )
+    priority = db.Column(db.Enum("low", "medium", "high", "urgent", name="todo_priority"), nullable=False, default="medium")
+    status = db.Column(db.Enum("pending", "in_progress", "completed", "cancelled", name="todo_status"), nullable=False, default="pending")
 
     remarks = db.Column(db.Text)
-
     attachment_data     = db.Column(db.LargeBinary(length=(2**32) - 1), nullable=True)
     attachment_filename = db.Column(db.String(255), nullable=True)
     attachment_mimetype = db.Column(db.String(100), nullable=True)
@@ -1089,7 +1041,6 @@ class TodoTaskHistory(db.Model):
 
 
 class StaffNotification(db.Model):
-    """Notification for a staff_management user — lives in staff_management."""
     __bind_key__ = "staff"
     __tablename__ = "notifications"
 

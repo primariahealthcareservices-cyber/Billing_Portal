@@ -4,10 +4,8 @@ from datetime import datetime, date
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import get_jwt_identity
 
-from models import (
-    db, FinanceEntry, FinanceEntryItem, ENTRY_TYPES,
-    DEPARTMENT_CONFIG, EvergladesLedger, SALARY_CATEGORY,
-)
+# ADDED: Apartment import
+from models import db, FinanceEntry, ENTRY_TYPES, DEPARTMENT_CONFIG, SALARY_CATEGORY, OrganizationAssignment
 from utils import role_required
 from file_utils import save_invoice_file, delete_invoice_file
 
@@ -51,6 +49,30 @@ def _apply_date_filters(query):
         query = query.filter(FinanceEntry.entry_date <= end_date)
     return query
 
+
+# ADDED: Reusable apartment extraction function
+# ADDED: Reusable apartment extraction function
+def _extract_apartment(data, errors):
+    apartment_id_raw = data.get("apartment_id")
+    manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
+    apartment_id = None
+
+    if apartment_id_raw not in (None, "", "Others", "null", "None"):
+        try:
+            apartment_id = int(apartment_id_raw)
+            # REMOVED user_id restriction: Now globally accessible
+            apt = Apartment.query.filter_by(id=apartment_id).first()
+            if not apt:
+                errors.append("Selected organization not found.")
+            else:
+                manual_apartment_name = None  # clear manual name if real ID is used
+        except (TypeError, ValueError):
+            errors.append("Invalid organization selected.")
+    else:
+        if not manual_apartment_name:
+            errors.append("Organization / Location Name is required when 'Others' is selected.")
+
+    return apartment_id, manual_apartment_name
 
 def _validate_items(items_data):
     clean_items = []
@@ -187,6 +209,9 @@ def create_entry():
             amount_val = 0
             errors.append("Amount must be a valid number.")
 
+        # ADDED: Validate Apartment
+        apartment_id, manual_apartment_name = _extract_apartment(data, errors)
+
         if errors:
             return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
@@ -203,6 +228,9 @@ def create_entry():
             remarks=remarks_val,
             entry_date=entry_date_val,
             created_by_id=get_jwt_identity(),
+            # ADDED: Save apartment fields
+            apartment_id=apartment_id,
+            manual_apartment_name=manual_apartment_name,
         )
         try:
             db.session.add(entry)
@@ -263,8 +291,6 @@ def create_entry():
         }), 201
 
     # ---- REGULAR FINANCE ENTRY ----
-    # Fields: Date, Type, Category, Client Name, Amount, Payment Type, Remarks
-    # (no generated_by / revenue_type / gst_number / purpose / invoice)
     if is_json:
         return jsonify({"message": "Non-Ledger entries must be sent as form data."}), 400
 
@@ -295,6 +321,9 @@ def create_entry():
         amount_val = 0
         errors.append("Amount must be a valid number.")
 
+    # ADDED: Validate Apartment
+    apartment_id, manual_apartment_name = _extract_apartment(data, errors)
+
     if errors:
         return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
@@ -312,6 +341,9 @@ def create_entry():
         remarks=remarks,
         entry_date=entry_date,
         created_by_id=get_jwt_identity(),
+        # ADDED: Save apartment fields
+        apartment_id=apartment_id,
+        manual_apartment_name=manual_apartment_name,
     )
     try:
         db.session.add(entry)
@@ -442,6 +474,13 @@ def update_entry(entry_id):
         except (TypeError, ValueError):
             amount_val = 0
             errors.append("Amount must be a valid number.")
+
+        # ADDED: Validate Apartment (only if sent)
+        if "apartment_id" in data or "manual_apartment_name" in data:
+            apt_id, man_name = _extract_apartment(data, errors)
+            if not errors:
+                entry.apartment_id = apt_id
+                entry.manual_apartment_name = man_name
 
         if errors:
             return jsonify({"message": "Validation failed.", "errors": errors}), 400
@@ -578,6 +617,13 @@ def update_entry(entry_id):
         for old_item in list(entry.items):
             db.session.delete(old_item)
         entry.items = []
+
+    # ADDED: Validate Apartment (only if sent)
+    if "apartment_id" in data or "manual_apartment_name" in data:
+        apt_id, man_name = _extract_apartment(data, errors)
+        if not errors:
+            entry.apartment_id = apt_id
+            entry.manual_apartment_name = man_name
 
     if errors:
         db.session.rollback()

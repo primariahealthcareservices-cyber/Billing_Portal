@@ -1,4 +1,3 @@
-
 // frontend/src/components/Navbar.jsx
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
@@ -9,6 +8,7 @@ import {
   BookOpen,
   Check,
   ListTodo,
+  Building2, // ✅ Added Building2 icon
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
@@ -22,6 +22,7 @@ export default function Navbar({
   roleColor = "#2f5dd4",
   onCopperBook,
   onTodoList,
+  onOrganizations, // ✅ Added new prop
 }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -42,16 +43,11 @@ export default function Navbar({
   const fetchNotifications = useCallback(async () => {
     try {
       setLoadingNotifs(true);
-
       const res = await api.get("/notifications/my");
-
       const list = res.data.notifications || [];
       setNotifications(list);
     } catch (err) {
-      console.warn(
-        "Failed to load notifications:",
-        err?.message
-      );
+      console.warn("Failed to load notifications:", err?.message);
     } finally {
       setLoadingNotifs(false);
     }
@@ -59,25 +55,18 @@ export default function Navbar({
 
   useEffect(() => {
     fetchNotifications();
-
     const t = setInterval(fetchNotifications, POLL_MS);
-
     return () => clearInterval(t);
   }, [fetchNotifications]);
 
   // Close notification dropdown on outside click
   useEffect(() => {
     const handler = (e) => {
-      if (
-        dropdownRef.current &&
-        !dropdownRef.current.contains(e.target)
-      ) {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
         setNotifOpen(false);
       }
     };
-
     document.addEventListener("mousedown", handler);
-
     return () => {
       document.removeEventListener("mousedown", handler);
     };
@@ -88,27 +77,15 @@ export default function Navbar({
     if (!n.is_read) {
       try {
         await api.put(`/notifications/${n.id}/read`);
-
         setNotifications((prev) =>
-          prev.map((x) =>
-            x.id === n.id
-              ? { ...x, is_read: true }
-              : x
-          )
+          prev.map((x) => (x.id === n.id ? { ...x, is_read: true } : x))
         );
       } catch (err) {
-        console.warn(
-          "Mark read failed",
-          err?.message
-        );
+        console.warn("Mark read failed", err?.message);
       }
     }
 
-    // Open CopperBook for CopperBook notifications
-    if (
-      n.related_type === "copperbook" &&
-      onCopperBook
-    ) {
+    if (n.related_type === "copperbook" && onCopperBook) {
       setNotifOpen(false);
       onCopperBook();
     }
@@ -118,21 +95,10 @@ export default function Navbar({
   const markAllRead = async () => {
     try {
       await api.put("/notifications/read-all");
-
-      setNotifications((prev) =>
-        prev.map((x) => ({
-          ...x,
-          is_read: true,
-        }))
-      );
-
-      toast.success(
-        "All notifications marked as read."
-      );
+      setNotifications((prev) => prev.map((x) => ({ ...x, is_read: true })));
+      toast.success("All notifications marked as read.");
     } catch (err) {
-      toast.error(
-        "Failed to mark all as read."
-      );
+      toast.error("Failed to mark all as read.");
     }
   };
 
@@ -146,7 +112,6 @@ export default function Navbar({
   return (
     <header className="navbar">
       <div className="navbar-inner">
-
         {/* Company Logo and Dashboard Title */}
         <div className="navbar-brand">
           {!logoFailed ? (
@@ -163,34 +128,47 @@ export default function Navbar({
               }}
             />
           ) : (
-            <div
-              className="navbar-icon"
-              style={{ background: roleColor }}
-            >
+            <div className="navbar-icon" style={{ background: roleColor }}>
               <LayoutDashboard size={18} />
             </div>
           )}
 
           <div className="navbar-titles">
-            <p className="navbar-title">
-              {title}
-            </p>
-
-            <p className="navbar-subtitle">
-              Finance Hub
-            </p>
+            <p className="navbar-title">{title}</p>
+            <p className="navbar-subtitle">Finance Hub</p>
           </div>
         </div>
 
         {/* Right Side Navbar Actions */}
         <div
           className="navbar-user"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-          }}
+          style={{ display: "flex", alignItems: "center", gap: 12 }}
         >
+          {/* ✅ NEW: Organizations Button (Placed before CopperBook) */}
+          {onOrganizations && (
+            <button
+              type="button"
+              onClick={onOrganizations}
+              title="Open Organizations"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "8px 14px",
+                borderRadius: 8,
+                background: "rgba(124, 58, 237, 0.1)",
+                color: "#7c3aed",
+                border: "1px solid rgba(124, 58, 237, 0.25)",
+                cursor: "pointer",
+                fontWeight: 600,
+                fontSize: 13,
+                whiteSpace: "nowrap",
+              }}
+            >
+              <Building2 size={16} />
+              Organizations
+            </button>
+          )}
 
           {/* CopperBook Button */}
           {onCopperBook && (
@@ -245,15 +223,10 @@ export default function Navbar({
           )}
 
           {/* Notifications */}
-          <div
-            ref={dropdownRef}
-            style={{ position: "relative" }}
-          >
+          <div ref={dropdownRef} style={{ position: "relative" }}>
             <button
               type="button"
-              onClick={() =>
-                setNotifOpen((o) => !o)
-              }
+              onClick={() => setNotifOpen((o) => !o)}
               title="Notifications"
               style={{
                 position: "relative",
@@ -287,9 +260,7 @@ export default function Navbar({
                     lineHeight: "14px",
                   }}
                 >
-                  {unreadCount > 99
-                    ? "99+"
-                    : unreadCount}
+                  {unreadCount > 99 ? "99+" : unreadCount}
                 </span>
               )}
             </button>
@@ -308,12 +279,10 @@ export default function Navbar({
                   background: "#fff",
                   border: "1px solid #e2e8f0",
                   borderRadius: 10,
-                  boxShadow:
-                    "0 10px 30px rgba(15, 23, 42, 0.15)",
+                  boxShadow: "0 10px 30px rgba(15, 23, 42, 0.15)",
                   zIndex: 2000,
                 }}
               >
-                {/* Dropdown Header */}
                 <div
                   style={{
                     display: "flex",
@@ -326,9 +295,7 @@ export default function Navbar({
                     background: "#fff",
                   }}
                 >
-                  <strong style={{ fontSize: 14 }}>
-                    Notifications
-                  </strong>
+                  <strong style={{ fontSize: 14 }}>Notifications</strong>
 
                   {unreadCount > 0 && (
                     <button
@@ -351,28 +318,12 @@ export default function Navbar({
                   )}
                 </div>
 
-                {/* Loading State */}
-                {loadingNotifs &&
-                notifications.length === 0 ? (
-                  <div
-                    style={{
-                      padding: 16,
-                      textAlign: "center",
-                      color: "#64748b",
-                      fontSize: 13,
-                    }}
-                  >
+                {loadingNotifs && notifications.length === 0 ? (
+                  <div style={{ padding: 16, textAlign: "center", color: "#64748b", fontSize: 13 }}>
                     Loading…
                   </div>
                 ) : notifications.length === 0 ? (
-                  <div
-                    style={{
-                      padding: 24,
-                      textAlign: "center",
-                      color: "#94a3b8",
-                      fontSize: 13,
-                    }}
-                  >
+                  <div style={{ padding: 24, textAlign: "center", color: "#94a3b8", fontSize: 13 }}>
                     No notifications yet.
                   </div>
                 ) : (
@@ -382,36 +333,24 @@ export default function Navbar({
                       onClick={() => markOne(n)}
                       style={{
                         padding: "10px 16px",
-                        borderBottom:
-                          "1px solid #f1f5f9",
+                        borderBottom: "1px solid #f1f5f9",
                         cursor: "pointer",
-                        background: n.is_read
-                          ? "#fff"
-                          : "#eff6ff",
+                        background: n.is_read ? "#fff" : "#eff6ff",
                       }}
                     >
                       <div
                         style={{
                           fontSize: 13,
                           color: "#0f172a",
-                          fontWeight: n.is_read
-                            ? 400
-                            : 600,
+                          fontWeight: n.is_read ? 400 : 600,
                           marginBottom: 2,
                         }}
                       >
                         {n.message}
                       </div>
 
-                      <div
-                        style={{
-                          fontSize: 11,
-                          color: "#64748b",
-                        }}
-                      >
-                        {new Date(
-                          n.created_at
-                        ).toLocaleString()}
+                      <div style={{ fontSize: 11, color: "#64748b" }}>
+                        {new Date(n.created_at).toLocaleString()}
                       </div>
                     </div>
                   ))
@@ -422,10 +361,7 @@ export default function Navbar({
 
           {/* User Information */}
           <div className="navbar-user-info">
-            <p className="navbar-user-name">
-              {user?.name}
-            </p>
-
+            <p className="navbar-user-name">{user?.name}</p>
             <p className="navbar-user-meta">
               {user?.role} · {user?.email}
             </p>
@@ -437,15 +373,10 @@ export default function Navbar({
           </div>
 
           {/* Logout Button */}
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="logout-btn"
-          >
+          <button type="button" onClick={handleLogout} className="logout-btn">
             <LogOut size={16} />
             Logout
           </button>
-
         </div>
       </div>
     </header>
