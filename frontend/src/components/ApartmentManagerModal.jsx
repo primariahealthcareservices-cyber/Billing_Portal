@@ -66,6 +66,9 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
   const [suggestions, setSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
 
+  // ✅ NEW: State for custom Transaction Owner
+  const [customTransactionOwner, setCustomTransactionOwner] = useState("");
+
   // Account Manager search
   const [managerSearch, setManagerSearch] = useState("");
   const [showManagerList, setShowManagerList] = useState(false);
@@ -99,6 +102,7 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
     setSelectedManager("");
     setManagerSearch("");
     setPatientsOrg(null);
+    setCustomTransactionOwner("");
     fetchApartments();
   }, [open, currentUserDepartment]);
 
@@ -140,6 +144,7 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
       // primaria_account_manager holds the varying value in the DB
       primaria_account_manager: "",
     }));
+    setCustomTransactionOwner(""); // Reset custom owner on new suggestion
     setShowSuggestions(false);
   };
 
@@ -152,12 +157,17 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
     setEditingId(null);
     setForm(emptyForm());
     setSuggestions([]);
+    setCustomTransactionOwner("");
     setView("form");
   };
 
   const startEdit = (apt) => {
     setReturnView(view === "form" ? "organizations" : view);
     setEditingId(apt.id);
+    
+    // Check if the saved value is a custom one (not in the EMPLOYEES list)
+    const isCustom = apt.primaria_account_manager && !EMPLOYEES.includes(apt.primaria_account_manager);
+    
     setForm({
       organization_type: apt.organization_type || "",
       organization_name: apt.organization_name || "",
@@ -165,10 +175,12 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
       city: apt.city || "",
       state: apt.state || "",
       phone_number: apt.phone_number || "",
-      primaria_account_manager: apt.primaria_account_manager || "",
+      primaria_account_manager: isCustom ? "Others" : (apt.primaria_account_manager || ""),
       department_type: apt.department_type || "",
       transaction_owner: apt.transaction_owner || "",
     });
+    
+    setCustomTransactionOwner(isCustom ? apt.primaria_account_manager : "");
     setSuggestions([]);
     setView("form");
   };
@@ -177,6 +189,7 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
     setEditingId(null);
     setForm(emptyForm());
     setSuggestions([]);
+    setCustomTransactionOwner("");
     setView(returnView || "organizations");
   };
 
@@ -192,14 +205,26 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
     for (const field of required) {
       if (!form[field]?.trim()) return toast.error(`${field.replace(/_/g, " ")} is required.`);
     }
+    
+    // ✅ Validate custom owner
+    if (form.primaria_account_manager === "Others" && !customTransactionOwner.trim()) {
+      return toast.error("Please enter the custom Transaction Owner name.");
+    }
+
     setSaving(true);
     try {
+      // ✅ Prepare payload with custom owner if needed
+      const payload = { ...form };
+      if (payload.primaria_account_manager === "Others") {
+        payload.primaria_account_manager = customTransactionOwner.trim();
+      }
+
       if (editingId) {
-        const res = await api.put(`/apartments/${editingId}`, form);
+        const res = await api.put(`/apartments/${editingId}`, payload);
         toast.success(res.data?.message || "Updated.");
         setApartments((prev) => prev.map((a) => (a.id === editingId ? res.data.apartment : a)));
       } else {
-        const res = await api.post("/apartments", form);
+        const res = await api.post("/apartments", payload);
         toast.success(res.data?.message || "Details saved successfully!");
         setApartments((prev) => [res.data.apartment, ...prev]);
       }
@@ -622,7 +647,21 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
         <select name="primaria_account_manager" value={form.primaria_account_manager} onChange={onChange} className="form-control" required>
           <option value="">Select Owner</option>
           {EMPLOYEES.map((o) => <option key={o} value={o}>{o}</option>)}
+          <option value="Others">Others</option>
         </select>
+        
+        {/* ✅ NEW: Custom input for "Others" */}
+        {form.primaria_account_manager === "Others" && (
+          <input 
+            type="text" 
+            value={customTransactionOwner} 
+            onChange={(e) => setCustomTransactionOwner(e.target.value)} 
+            placeholder="Enter custom Transaction Owner name" 
+            className="form-control" 
+            style={{ marginTop: 8 }} 
+            required 
+          />
+        )}
       </div>
 
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 12 }}>

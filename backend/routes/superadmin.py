@@ -615,6 +615,13 @@ def _get_caredx_entries_and_summary(for_summary=False):
                     who = s.employee_name or "employee"
                     row_remarks = f"Salary for {who} - {s.remarks or ''}".rstrip(" -")
 
+                # ✅ FIX: Safely check if assignment and organization exist
+                apt_name = None
+                if s.assignment and s.assignment.organization:
+                    apt_name = s.assignment.organization.organization_name
+                else:
+                    apt_name = s.manual_apartment_name
+
                 salary_items.append({
                     "id": -s.id,
                     "expense_date": s.entry_date.isoformat(),
@@ -634,7 +641,7 @@ def _get_caredx_entries_and_summary(for_summary=False):
                     "payment_type": s.payment_type,
                     "apartment_id": s.apartment_id,
                     "manual_apartment_name": s.manual_apartment_name,
-                    "apartment_name": s.apartment.apartment_name if s.apartment else s.manual_apartment_name,
+                    "apartment_name": apt_name,
                     "_isSalary": not is_corpus,
                     "_isCorpus": is_corpus,
                 })
@@ -898,6 +905,8 @@ def _pick_attr(obj, *names, default=None):
         if val is not None:
             return val
     return default
+
+
 @superadmin_bp.route("/apartments", methods=["GET"])
 @role_required("SuperAdmin")
 def list_apartments():

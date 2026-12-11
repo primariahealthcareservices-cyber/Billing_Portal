@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import toast from "react-hot-toast";
 import {
   Upload, Download, Plus, RefreshCw, Filter, Wallet, CreditCard, Landmark,
-  TrendingUp, TrendingDown, RotateCcw, Building2, // <-- ADDED Building2
+  TrendingUp, TrendingDown, RotateCcw, Building2,
 } from "lucide-react";
 
 import Navbar from "../../components/Navbar.jsx";
@@ -13,7 +13,7 @@ import CaredxLabEntryForm from "../../components/CaredxLabEntryForm.jsx";
 import CaredxExpenseTable from "../../components/CaredxExpenseTable.jsx";
 import CaredxExpenseForm from "../../components/CaredxExpenseForm.jsx";
 import Pagination from "../../components/Pagination.jsx";
-import ApartmentManagerModal from "../../components/ApartmentManagerModal.jsx"; // <-- ADDED
+import ApartmentManagerModal from "../../components/ApartmentManagerModal.jsx";
 import api from "../../api/axios.js";
 
 const ROLE_COLOR = "#be185d";
@@ -59,6 +59,9 @@ const formatCurrency = (value) => {
 export default function CaredxDashboard() {
   const currentYear = new Date().getFullYear().toString();
 
+  // ✅ NEW: State for form options
+  const [options, setOptions] = useState(null);
+
   const [quarter, setQuarter] = useState("All");
   const [year, setYear] = useState(currentYear);
   const [startDate, setStartDate] = useState("");
@@ -91,12 +94,13 @@ export default function CaredxDashboard() {
   const [expenseFormOpen, setExpenseFormOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState(null);
 
-  // NEW: Apartment Modal state
+  // Apartment Modal state
   const [showApartmentModal, setShowApartmentModal] = useState(false);
 
   const [salaryEntries, setSalaryEntries] = useState([]);
-    const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
-     const currentUserDepartment = currentUser.department;
+  
+  const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
+  const currentUserDepartment = currentUser.department;
 
   const dateParams = {};
   if (startDate) dateParams.start_date = startDate;
@@ -105,6 +109,17 @@ export default function CaredxDashboard() {
     dateParams.quarter = quarter;
     dateParams.year = year;
   }
+
+  // ✅ NEW: Fetch options
+  const fetchOptions = useCallback(async () => {
+    try {
+      const res = await api.get("/caredx/options");
+      setOptions(res.data);
+    } catch (error) {
+      console.error("Failed to load options:", error);
+      toast.error("Failed to load form options.");
+    }
+  }, []);
 
   const fetchSummary = useCallback(async () => {
     setSummaryLoading(true);
@@ -167,6 +182,11 @@ export default function CaredxDashboard() {
   const refetchAll = useCallback(async () => {
     await Promise.all([fetchSummary(), fetchLabEntries(), fetchExpenses(), fetchSalaries()]);
   }, [fetchSummary, fetchLabEntries, fetchExpenses, fetchSalaries]);
+
+  // ✅ NEW: Load options on mount
+  useEffect(() => {
+    fetchOptions();
+  }, [fetchOptions]);
 
   useEffect(() => { refetchAll(); }, [refetchAll]);
 
@@ -275,8 +295,15 @@ export default function CaredxDashboard() {
     if (typeFilter === "Capital") setTypeFilter("");
   };
 
-  const openNewLabEntry = () => { setEditingLabEntry(null); setLabFormOpen(true); };
-  const openEditLabEntry = (entry) => { setEditingLabEntry(entry); setLabFormOpen(true); };
+  const openNewLabEntry = () => { 
+    setEditingLabEntry(null); 
+    setLabFormOpen(true); 
+  };
+  
+  const openEditLabEntry = (entry) => { 
+    setEditingLabEntry(entry); 
+    setLabFormOpen(true); 
+  };
 
   const handleLabDelete = async (entry) => {
     const confirmed = window.confirm(`Delete the lab entry for "${entry.patient_name}" dated ${entry.entry_date}?`);
@@ -482,7 +509,6 @@ export default function CaredxDashboard() {
               <Download size={16} /> Export CSV
             </button>
             
-            {/* ADDED: Add Apartments Button */}
             <button
               type="button"
               onClick={() => setShowApartmentModal(true)}
@@ -601,7 +627,7 @@ export default function CaredxDashboard() {
           </>
         )}
 
-        {/* ============ EXPENSES (includes Salary & Payrolls merged in) ============ */}
+        {/* ============ EXPENSES ============ */}
         {typeFilter !== "Income" && (
           <>
             <div className="section-header">
@@ -632,14 +658,29 @@ export default function CaredxDashboard() {
         )}
       </main>
 
-      <CaredxLabEntryForm open={labFormOpen} onClose={() => setLabFormOpen(false)} onSaved={refetchAll} editingEntry={editingLabEntry} />
-      <CaredxExpenseForm open={expenseFormOpen} onClose={() => setExpenseFormOpen(false)} onSaved={refetchAll} editingExpense={editingExpense} />
+      {/* ✅ FIX: Pass department and options to the forms */}
+      <CaredxLabEntryForm 
+        open={labFormOpen} 
+        onClose={() => setLabFormOpen(false)} 
+        onSaved={refetchAll} 
+        editingEntry={editingLabEntry} 
+        department="Caredx"
+        options={options} 
+      />
       
-      {/* ADDED: Apartment Modal */}
+      <CaredxExpenseForm 
+        open={expenseFormOpen} 
+        onClose={() => setExpenseFormOpen(false)} 
+        onSaved={refetchAll} 
+        editingExpense={editingExpense} 
+        department="Caredx"
+        options={options}
+      />
+      
       <ApartmentManagerModal
         open={showApartmentModal}
         onClose={() => setShowApartmentModal(false)}
-        currentUserDepartment={currentUserDepartment} // <--- ADD THIS
+        currentUserDepartment={currentUserDepartment}
       />
     </div>
   );

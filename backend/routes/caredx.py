@@ -8,16 +8,10 @@ from sqlalchemy import or_
 
 from models import (
     db, FinanceEntry, ENTRY_TYPES, DEPARTMENT_CONFIG, SALARY_CATEGORY,
-    OrganizationAssignment,
-    # --- previously missing; route bodies reference these ---
-    User,
-    Organization,
-    CaredxLabEntry,
-    CaredxExpense,
-    PAYMENT_TYPES,
+    OrganizationAssignment, User, Organization, CaredxLabEntry,
+    CaredxExpense, PAYMENT_TYPES,
 )
 from utils import role_required
-
 from excel_utils import (
     parse_lab_entries_workbook,
     build_lab_entries_workbook,
@@ -28,6 +22,8 @@ caredx_bp = Blueprint(
     __name__,
     url_prefix="/api/caredx",
 )
+
+CONFIG = DEPARTMENT_CONFIG["Caredx"]
 
 CAPITAL_CATEGORIES = (
     "Equity Infusion",
@@ -64,6 +60,7 @@ def _get_valid_user_id():
     except (TypeError, ValueError):
         return None
 
+
 def _extract_apartment(data, errors):
     apartment_id_raw = data.get("apartment_id")
     manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
@@ -72,7 +69,7 @@ def _extract_apartment(data, errors):
     if apartment_id_raw not in (None, "", "Others", "null", "None"):
         try:
             apartment_id = int(apartment_id_raw)
-            # ✅ FIX: Query OrganizationAssignment, not Organization
+            # ✅ Query OrganizationAssignment, not Organization
             apt_assignment = OrganizationAssignment.query.filter_by(id=apartment_id).first()
             if not apt_assignment:
                 errors.append("Selected organization not found.")
@@ -87,6 +84,7 @@ def _extract_apartment(data, errors):
             )
 
     return apartment_id, manual_apartment_name
+
 
 def _apply_date_filters(query, date_column):
     start_date = _parse_date(request.args.get("start_date"))
@@ -120,6 +118,110 @@ def _apply_date_filters(query, date_column):
     return query
 
 
+@caredx_bp.route("/options", methods=["GET"])
+@role_required("Caredx")
+def options():
+    return jsonify({
+        "department": "Caredx",
+        "entry_types": ENTRY_TYPES,
+        "categories": CONFIG["categories"],
+        "revenue_types": CONFIG["revenue_types"],
+        "show_generated_by": CONFIG["show_generated_by"],
+        "show_revenue_type": CONFIG["show_revenue_type"],
+        "show_patient_fields": CONFIG["show_patient_fields"],
+        "show_client_name": CONFIG["show_client_name"],
+        "show_gst_number": CONFIG["show_gst_number"],
+        "gst_required_categories": CONFIG["gst_required_categories"],
+        "show_items": CONFIG["show_items"],
+        "show_invoice": CONFIG["show_invoice"],
+    }), 200
+
+
+@caredx_bp.route("/entries", methods=["POST"])
+@role_required("Caredx")
+def create_entry():
+    data = request.get_json(silent=True) if request.is_json else request.form
+    entry_type = data.get("entry_type")
+    
+    if not entry_type: 
+        return jsonify({"message": "entry_type is required."}), 400
+
+    errors = []
+    apartment_id, manual_apartment_name = _extract_apartment(data, errors)
+    
+    if entry_type == "Capital":
+        capital_category = (data.get("capital_category") or data.get("fund_category") or "").strip()
+        client_name = (data.get("client_name") or "").strip()
+        purpose = (data.get("purpose") or "").strip()
+        remarks = (data.get("remarks") or "").strip()
+        entry_date = _parse_date(data.get("entry_date"), default=date.today())
+        amount_raw = data.get("amount")
+        
+        if capital_category not in CAPITAL_CATEGORIES: errors.append("Invalid capital category.")
+        if not client_name: errors.append("Name is required.")
+        if not purpose: errors.append("Purpose is required.")
+        try:
+            amount = float(amount_raw)
+            if amount <= 0: errors.append("Amount must be > 0.")
+        except (TypeError, ValueError):
+            errors.append("Amount must be a number.")
+            amount = 0
+            
+        if errors: 
+            return jsonify({"message": "Validation failed.", "errors": errors}), 400
+
+        entry = FinanceEntry(
+            department="Caredx", entry_type="Capital", category=capital_category,
+            sub_category="Capital", fund_category=capital_category, client_name=client_name,
+            amount=amount, purpose=purpose, remarks=remarks, entry_date=entry_date,
+            created_by_id=_get_valid_user_id(), apartment_id=apartment_id,
+            manual_apartment_name=manual_apartment_name,
+        )
+        db.session.add(entry)
+        db.session.commit()
+        return jsonify({"message": "Capital entry created.", "entry": entry.to_dict()}), 201
+
+    # General logic for Income / Expenses
+    category = data.get("category")
+    generated_by = (data.get("generated_by") or "").strip()
+    revenue_type = data.get("revenue_type")
+    client_name = (data.get("client_name") or "").strip() or None
+    amount = data.get("amount")
+    remarks = (data.get("remarks") or "").strip()
+    entry_date = _parse_date(data.get("entry_date"), default=date.today())
+    employee_name = (data.get("employee_name") or "").strip() or None
+    purpose = (data.get("purpose") or "").strip() or None
+    vehicle_type = (data.get("vehicle_type") or "").strip() or None
+    
+    if category == SALARY_CATEGORY: errors.append("Salaries must be entered by Corporate Management only.")
+    if entry_type not in ENTRY_TYPES: errors.append("Invalid entry_type.")
+    
+    try:
+        amount = float(amount)
+        if amount <= 0: errors.append("amount must be > 0.")
+    except (TypeError, ValueError):
+        errors.append("amount must be a number.")
+        amount = 0
+        
+    if entry_type == "Expenses" and category != SALARY_CATEGORY and not remarks:
+        errors.append("Remarks are required.")
+
+    if errors: 
+        return jsonify({"message": "Validation failed.", "errors": errors}), 400
+
+    entry = FinanceEntry(
+        department="Caredx", entry_type=entry_type, category=category,
+        generated_by=generated_by, revenue_type=revenue_type, client_name=client_name,
+        amount=amount, remarks=remarks, entry_date=entry_date,
+        created_by_id=_get_valid_user_id(), employee_name=employee_name,
+        purpose=purpose, vehicle_type=vehicle_type, apartment_id=apartment_id,
+        manual_apartment_name=manual_apartment_name,
+    )
+    db.session.add(entry)
+    db.session.commit()
+    return jsonify({"message": "Entry created.", "entry": entry.to_dict()}), 201
+
+
 def _lab_entry_from_payload(data, existing=None):
     errors = []
     entry_date = _parse_date(data.get("entry_date"))
@@ -134,16 +236,9 @@ def _lab_entry_from_payload(data, existing=None):
         errors.append("Name of the Test is required.")
 
     numeric_fields = [
-        "total_amount_paid",
-        "cash",
-        "online",
-        "paid_to_other_labs",
-        "rmp",
-        "salaries_expense",
-        "referral_amount",
-        "referral_cash",
-        "referral_online",
-        "sales",
+        "total_amount_paid", "cash", "online", "paid_to_other_labs",
+        "rmp", "salaries_expense", "referral_amount", "referral_cash",
+        "referral_online", "sales",
     ]
 
     parsed_numbers = {}
@@ -181,7 +276,6 @@ def _lab_entry_from_payload(data, existing=None):
     payment_type = _normalize_ptype(raw_main_pt, "payment_type")
     referral_payment_type = _normalize_ptype(raw_ref_pt, "referral_payment_type")
 
-    # Single source of truth — no duplicated apartment logic here
     apartment_id, manual_apartment_name = _extract_apartment(data, errors)
 
     kwargs = {
@@ -369,7 +463,7 @@ def export_lab_entries():
 
 
 # ----------------------------------------------------------------------
-# Expenses — NOTE: salary/corpus rows are served by /salaries
+# Expenses
 # ----------------------------------------------------------------------
 @caredx_bp.route("/expenses", methods=["GET", "POST"])
 @role_required("Caredx")
@@ -541,7 +635,7 @@ def delete_expense(expense_id):
 
 
 # ----------------------------------------------------------------------
-# /salaries — dedicated endpoint for Salary & Payrolls (+ Corpus Fund)
+# /salaries
 # ----------------------------------------------------------------------
 @caredx_bp.route("/salaries", methods=["GET"])
 @role_required("Caredx")

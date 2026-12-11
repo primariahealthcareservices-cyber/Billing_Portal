@@ -394,6 +394,13 @@ class FinanceEntry(db.Model):
     )
 
     def to_dict(self):
+        # ✅ FIX: Safely check if assignment and organization exist
+        apt_name = None
+        if self.assignment and self.assignment.organization:
+            apt_name = self.assignment.organization.organization_name
+        else:
+            apt_name = self.manual_apartment_name
+
         return {
             "id": self.id,
             "department": self.department,
@@ -426,7 +433,7 @@ class FinanceEntry(db.Model):
             # --- NEW ORGANIZATION ASSIGNMENT COLUMNS ---
             "apartment_id": self.apartment_id,
             "manual_apartment_name": self.manual_apartment_name,
-            "apartment_name": self.assignment.organization.organization_name if self.assignment else self.manual_apartment_name,
+            "apartment_name": apt_name,
             "invoice_url": f"/api/files/invoices/{self.invoice_filename}" if self.invoice_filename else None,
             "invoice_original_name": self.invoice_original_name,
             "invoice_mimetype": self.invoice_mimetype,

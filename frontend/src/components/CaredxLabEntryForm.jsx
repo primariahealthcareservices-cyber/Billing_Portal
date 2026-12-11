@@ -1410,17 +1410,19 @@ export default function FinanceEntryForm({
       setRemoveInvoice(false);
       if (typeof onSaved === "function") await onSaved();
       onClose();
-       } catch (error) {
+    } catch (error) {
       const responseData = error.response?.data;
-      
-      // ✅ This will print the exact string to the console, not an object
-      if (responseData?.errors && Array.isArray(responseData.errors) && responseData.errors.length > 0) {
-        console.error("Server Error Details:", responseData.errors[0]); 
-        toast.error(responseData.errors[0]);
-      } else {
-        console.error("Server Error Details:", responseData); 
-        toast.error(responseData?.message || "Something went wrong while saving the entry.");
+      console.error("Server Error Details:", responseData); 
+
+      let errorMessage = "Something went wrong while saving the entry.";
+      if (responseData) {
+        if (responseData.errors && Array.isArray(responseData.errors) && responseData.errors.length > 0) {
+          errorMessage = responseData.errors[0]; 
+        } else if (responseData.message) {
+          errorMessage = responseData.message;
+        }
       }
+      toast.error(errorMessage);
     } finally { setSaving(false); }
   };
 
