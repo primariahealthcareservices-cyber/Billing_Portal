@@ -4,8 +4,15 @@ from datetime import datetime, date
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import get_jwt_identity
 
-# ADDED: Apartment import
-from models import db, FinanceEntry, ENTRY_TYPES, DEPARTMENT_CONFIG, SALARY_CATEGORY, OrganizationAssignment
+from models import (
+    db,
+    FinanceEntry,
+    ENTRY_TYPES,
+    DEPARTMENT_CONFIG,
+    SALARY_CATEGORY,
+    OrganizationAssignment,
+    EvergladesLedger,
+)
 from utils import role_required
 from file_utils import save_invoice_file, delete_invoice_file
 
@@ -21,12 +28,10 @@ CAPITAL_CATEGORIES = (
     "Other Capital",
 )
 
-# Payment types allowed for Everglades entries
 EVERGLADES_PAYMENT_TYPES = ("UPI", "Cash", "UPI+Cash", "Bank", "NEFT")
 
 everglades_bp = Blueprint("everglades", __name__, url_prefix="/api/everglades")
 
-# Everglades uses a simple amount-only form (no item rows)
 EVERGLADES_ITEM_CATEGORIES = []
 
 
@@ -50,8 +55,6 @@ def _apply_date_filters(query):
     return query
 
 
-# ADDED: Reusable apartment extraction function
-# ADDED: Reusable apartment extraction function
 def _extract_apartment(data, errors):
     apartment_id_raw = data.get("apartment_id")
     manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
@@ -60,12 +63,11 @@ def _extract_apartment(data, errors):
     if apartment_id_raw not in (None, "", "Others", "null", "None"):
         try:
             apartment_id = int(apartment_id_raw)
-            # REMOVED user_id restriction: Now globally accessible
-            apt = Apartment.query.filter_by(id=apartment_id).first()
+            apt = OrganizationAssignment.query.filter_by(id=apartment_id).first()
             if not apt:
                 errors.append("Selected organization not found.")
             else:
-                manual_apartment_name = None  # clear manual name if real ID is used
+                manual_apartment_name = None
         except (TypeError, ValueError):
             errors.append("Invalid organization selected.")
     else:
@@ -73,6 +75,7 @@ def _extract_apartment(data, errors):
             errors.append("Organization / Location Name is required when 'Others' is selected.")
 
     return apartment_id, manual_apartment_name
+
 
 def _validate_items(items_data):
     clean_items = []
@@ -209,7 +212,6 @@ def create_entry():
             amount_val = 0
             errors.append("Amount must be a valid number.")
 
-        # ADDED: Validate Apartment
         apartment_id, manual_apartment_name = _extract_apartment(data, errors)
 
         if errors:
@@ -227,8 +229,7 @@ def create_entry():
             purpose=purpose,
             remarks=remarks_val,
             entry_date=entry_date_val,
-            created_by_id=get_jwt_identity(),
-            # ADDED: Save apartment fields
+            created_by_id=int(get_jwt_identity()),          # ✅ int cast
             apartment_id=apartment_id,
             manual_apartment_name=manual_apartment_name,
         )
@@ -275,7 +276,7 @@ def create_entry():
             paid=paid,
             balance=balance,
             remarks=remarks,
-            created_by_id=get_jwt_identity(),
+            created_by_id=int(get_jwt_identity()),          # ✅ int cast
         )
         try:
             db.session.add(ledger)
@@ -295,7 +296,8 @@ def create_entry():
         return jsonify({"message": "Non-Ledger entries must be sent as form data."}), 400
 
     data = request.form
-    client_name = (data.get("client_name") or "").strip() or None
+    client_name = (data.get("client_name") or "").strip() or None     # ✅ already present
+    employee_name = (data.get("employee_name") or "").strip() or None # ✅ NEW
     payment_type = (data.get("payment_type") or "").strip() or None
     remarks = (data.get("remarks") or "").strip()
 
@@ -321,7 +323,6 @@ def create_entry():
         amount_val = 0
         errors.append("Amount must be a valid number.")
 
-    # ADDED: Validate Apartment
     apartment_id, manual_apartment_name = _extract_apartment(data, errors)
 
     if errors:
@@ -333,6 +334,7 @@ def create_entry():
         entry_type=entry_type,
         category=category,
         client_name=client_name,
+        employee_name=employee_name,                      # ✅ NEW
         payment_type=payment_type,
         amount=amount_val,
         base_amount=amount_val,
@@ -340,8 +342,7 @@ def create_entry():
         gst_tax_amount=0,
         remarks=remarks,
         entry_date=entry_date,
-        created_by_id=get_jwt_identity(),
-        # ADDED: Save apartment fields
+        created_by_id=int(get_jwt_identity()),            # ✅ int cast
         apartment_id=apartment_id,
         manual_apartment_name=manual_apartment_name,
     )
@@ -475,7 +476,6 @@ def update_entry(entry_id):
             amount_val = 0
             errors.append("Amount must be a valid number.")
 
-        # ADDED: Validate Apartment (only if sent)
         if "apartment_id" in data or "manual_apartment_name" in data:
             apt_id, man_name = _extract_apartment(data, errors)
             if not errors:
@@ -560,7 +560,6 @@ def update_entry(entry_id):
         data = request.form
 
     errors = []
-
     new_entry_type = data.get("entry_type", entry.entry_type) or entry.entry_type
 
     if "entry_type" in data and data["entry_type"] in ENTRY_TYPES:
@@ -580,6 +579,9 @@ def update_entry(entry_id):
             errors.append("Client name is required.")
         else:
             entry.client_name = client_name
+
+    if "employee_name" in data:                                  # ✅ NEW
+        entry.employee_name = (data["employee_name"] or "").strip() or None
 
     if "payment_type" in data:
         pt = (data["payment_type"] or "").strip()
@@ -612,13 +614,11 @@ def update_entry(entry_id):
     else:
         base_amount = float(entry.base_amount) if entry.base_amount is not None else 0.0
 
-    # Everglades entries are simple: no item rows
     if entry.items:
         for old_item in list(entry.items):
             db.session.delete(old_item)
         entry.items = []
 
-    # ADDED: Validate Apartment (only if sent)
     if "apartment_id" in data or "manual_apartment_name" in data:
         apt_id, man_name = _extract_apartment(data, errors)
         if not errors:

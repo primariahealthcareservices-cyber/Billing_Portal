@@ -106,7 +106,8 @@ const EVERGLADES_PAYMENT_TYPES = ["UPI", "Cash", "UPI+Cash", "Bank", "NEFT"];
 
 const STANDARD_CATEGORY_FIELDS = {
   "Salary & Payrolls": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
-  "Referrals & Deposits": { showEmployeeName: true, showVehicleType: false, labelName: "Client Name", showPurpose: true },
+  // ✅ Referrals now uses the normal employee_name field with the label "Employee Name".
+  "Referrals & Deposits": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
   "Products & Innovation": { showEmployeeName: true, showVehicleType: false, labelName: "Product / Item Name", showPurpose: true },
   "General Operations": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
   "Camps & Events": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
@@ -174,10 +175,9 @@ export default function FinanceEntryForm({
 
   const [clientSuggestions, setClientSuggestions] = useState([]);
 
-  // ─── Organization state ────────────────────────────────────────────────
   const [apartments, setApartments] = useState([]);
   const [apartmentsLoading, setApartmentsLoading] = useState(false);
-  const [apartmentId, setApartmentId] = useState("");        // "" | "<id>" | "Others"
+  const [apartmentId, setApartmentId] = useState("");
   const [manualApartmentName, setManualApartmentName] = useState("");
 
   const isCapital = form.entry_type === "Capital";
@@ -290,10 +290,7 @@ export default function FinanceEntryForm({
         if (!cancelled) {
           const list = res.data.apartments || [];
           setApartments(list);
-          
-          if (editingEntry) {
-            resetApartmentState(editingEntry);
-          }
+          if (editingEntry) resetApartmentState(editingEntry);
         }
       })
       .catch(() => {
@@ -320,7 +317,6 @@ export default function FinanceEntryForm({
 
   useEffect(() => {
     if (!open) return;
-
     setCorpusRows([emptyCorpusRow()]);
 
     const populateForm = (entry) => {
@@ -805,11 +801,8 @@ export default function FinanceEntryForm({
     );
   };
 
-  /* ─── Select Organization field ─────────────────────────────────────── */
   const renderApartmentField = () => {
-    // Ensure we always compare strings
     const selectedValue = apartmentId ? String(apartmentId) : "";
-    
     if (apartmentsLoading) {
       return (
         <div className="form-group">
@@ -820,13 +813,12 @@ export default function FinanceEntryForm({
         </div>
       );
     }
-
     const isMissingFromList = selectedValue && selectedValue !== "Others" && !apartments.some(a => String(a.id) === selectedValue);
 
     return (
       <div className="form-group">
         <label className="form-label">Select Organization name <Star /></label>
-        <select 
+        <select
           value={selectedValue}
           onChange={(e) => {
             setApartmentId(e.target.value);
@@ -836,19 +828,16 @@ export default function FinanceEntryForm({
           required
         >
           <option value="">Select a saved organization</option>
-          
           {isMissingFromList && (
              <option value={selectedValue}>
                Organization ID: {selectedValue} (Not in list)
              </option>
           )}
-
           {apartments.map((apt) => {
             const orgName = apt.organization_name || "—";
             const city = apt.city || "—";
             const dept = apt.department_type || apt.department || "—";
             const owner = apt.transaction_owner || "—";
-
             return (
               <option key={apt.id} value={String(apt.id)}>
                 {orgName} — {city} (Dept: {dept}, Owner: {owner})
@@ -857,7 +846,6 @@ export default function FinanceEntryForm({
           })}
           <option value="Others">Others</option>
         </select>
-        
         {apartmentId === "Others" && (
           <input type="text" value={manualApartmentName}
                  onChange={(e) => setManualApartmentName(e.target.value)}
@@ -868,7 +856,6 @@ export default function FinanceEntryForm({
     );
   };
 
-  /* ---------------- SUBMIT: Capital ---------------- */
   const submitCapitalEntry = async () => {
     const capitalCategory = form.category || DEFAULT_CAPITAL_CATEGORY;
     if (!form.client_name.trim()) { toast.error("Name is required."); return; }
@@ -913,10 +900,8 @@ export default function FinanceEntryForm({
     } finally { setSaving(false); }
   };
 
-  /* ---------------- SUBMIT: Corpus Fund ---------------- */
   const submitCorpusFundEntry = async () => {
     if (!form.entry_date) { toast.error("Select the entry date."); return; }
-
     const url = `/${apiBase}/entries`;
 
     if (isEditingExisting) {
@@ -1012,7 +997,6 @@ export default function FinanceEntryForm({
     } finally { setSaving(false); }
   };
 
-  /* ---------------- SUBMIT: Everglades (simple form) ---------------- */
   const submitEvergladesEntry = async () => {
     if (!form.client_name.trim()) { toast.error("Client name is required."); return; }
     const amount = Number(form.amount);
@@ -1027,11 +1011,12 @@ export default function FinanceEntryForm({
       fd.append("entry_type", form.entry_type);
       fd.append("category", form.category);
       fd.append("client_name", form.client_name.trim());
+      fd.append("employee_name", form.employee_name.trim()); 
       fd.append("amount", String(amount));
       fd.append("entry_date", form.entry_date);
       fd.append("payment_type", form.payment_type);
       fd.append("remarks", form.remarks.trim());
-      
+
       const apt = apartmentPayload();
       if (apt.apartment_id != null) fd.append("apartment_id", String(apt.apartment_id));
       if (apt.manual_apartment_name) fd.append("manual_apartment_name", apt.manual_apartment_name);
@@ -1212,9 +1197,11 @@ export default function FinanceEntryForm({
       }
     }
 
-    if (options.show_client_name && !form.client_name.trim()) {
-      toast.error("Please enter the client name."); return;
-    }
+   const clientNameRequired =
+  options.show_client_name || form.category === "Referrals & Deposits";
+if (clientNameRequired && !form.client_name.trim()) {
+  toast.error("Please enter the client name."); return;
+}
     if (options.show_gst_number && !form.gst_number.trim()) {
       toast.error("Please enter the GST Number."); return;
     }
@@ -1280,148 +1267,121 @@ export default function FinanceEntryForm({
     submitSingleEntry(cleanItems);
   };
 
-    const submitSingleEntry = async (cleanItems) => {
-    setSaving(true);
-    try {
-      let body;
-      let config = {};
-      const apt = apartmentPayload();
+const submitSingleEntry = async (cleanItems) => {
+  setSaving(true);
+  try {
+    let body;
+    let config = {};
+    const apt = apartmentPayload();
 
-      let itemsTotalCalc = 0;
-      if (cleanItems && cleanItems.length > 0) {
-        itemsTotalCalc = cleanItems.reduce(
-          (sum, item) => sum + item.quantity * item.unit_price, 0
+    let itemsTotalCalc = 0;
+    if (cleanItems && cleanItems.length > 0) {
+      itemsTotalCalc = cleanItems.reduce(
+        (sum, item) => sum + item.quantity * item.unit_price, 0
+      );
+    }
+
+    const isEditing =
+      editingEntry && editingEntry.id !== undefined && editingEntry.id !== null;
+    const useFormData = options.show_invoice || !!invoiceFile || removeInvoice;
+
+    if (useFormData) {
+      const formData = new FormData();
+      Object.keys(form).forEach((key) => {
+        if (form[key] !== null && form[key] !== undefined && form[key] !== "") {
+          formData.append(key, form[key]);
+        }
+      });
+      formData.set("payment_type", getFinalPaymentType() || "");
+      if (apt.apartment_id != null) {
+        formData.set("apartment_id", String(apt.apartment_id));
+      }
+      if (apt.manual_apartment_name) {
+        formData.set("manual_apartment_name", apt.manual_apartment_name);
+      }
+      if (showCategoryFields) {
+        formData.set(
+          "employee_name",
+          categoryFieldConfig.showEmployeeName ? (form.employee_name || "") : ""
         );
+        formData.set("purpose", form.purpose || "");
+        formData.set("vehicle_type", form.vehicle_type || "");
+        formData.set("exec_department", form.exec_department || "");
       }
-
-      const isEditing =
-        editingEntry && editingEntry.id !== undefined && editingEntry.id !== null;
-      const useFormData = options.show_invoice || !!invoiceFile || removeInvoice;
-
-      if (useFormData) {
-        const formData = new FormData();
-        
-        // ✅ FIX: Only append fields that are not empty strings
-        Object.keys(form).forEach((key) => {
-          if (form[key] !== null && form[key] !== undefined && form[key] !== "") {
-            formData.append(key, form[key]);
-          }
-        });
-        
-        formData.set("payment_type", getFinalPaymentType() || "");
-        
-        if (apt.apartment_id != null) {
-          formData.set("apartment_id", String(apt.apartment_id));
-        }
-        if (apt.manual_apartment_name) {
-          formData.set("manual_apartment_name", apt.manual_apartment_name);
-        }
-
-        if (showCategoryFields) {
-          formData.set(
-            "employee_name",
-            categoryFieldConfig.showEmployeeName ? (form.employee_name || "") : ""
-          );
-          formData.set("purpose", form.purpose || "");
-          formData.set("vehicle_type", form.vehicle_type || "");
-          formData.set("exec_department", form.exec_department || "");
-        }
-
-               if (categoryFieldConfig?.labelName === "Client Name") {
-          const clientNameValue = form.employee_name || "";
-          formData.set("client_name", clientNameValue);
-          // ✅ Also send it as generated_by so the backend doesn't complain
-          if (!formData.has("generated_by") || !formData.get("generated_by")) {
-            formData.set("generated_by", clientNameValue);
-          }
-        }
-
-        // ✅ FIX: Safely set amount
-        if (requireItemsForCategory) {
-          formData.set("items", JSON.stringify(cleanItems || []));
-          formData.set("amount", String(itemsTotalCalc));
-        } else {
-          formData.delete("amount"); // Remove the raw string version
-          formData.set("amount", String(parseFloat(form.amount) || 0));
-        }
-        
-        // ✅ FIX: Safely set gst_tax_percent
-        if (showGstTaxField && form.gst_tax_percent) {
-          formData.set("gst_tax_percent", String(parseFloat(form.gst_tax_percent) || 0));
-        } else {
-          formData.delete("gst_tax_percent");
-        }
-
-        if (invoiceFile) formData.append("invoice", invoiceFile);
-        if (removeInvoice && isEditing) formData.append("remove_invoice", "true");
-        body = formData;
-        config = { headers: { "Content-Type": "multipart/form-data" } };
+      // ✅ Removed: bad "labelName === 'Client Name'" block that referenced `body`.
+      if (requireItemsForCategory) {
+        formData.set("items", JSON.stringify(cleanItems || []));
+        formData.set("amount", String(itemsTotalCalc));
       } else {
-        body = { ...form, ...apt };
-        
-        // ✅ FIX: Safely set amount
-        body.amount = requireItemsForCategory ? itemsTotalCalc : (parseFloat(form.amount) || 0);
-        body.payment_type = getFinalPaymentType() || null;
-
-        if (showCategoryFields) {
-          body.employee_name = categoryFieldConfig.showEmployeeName
-            ? (form.employee_name || null)
-            : null;
-          body.purpose = form.purpose || null;
-          body.vehicle_type = form.vehicle_type || null;
-          body.exec_department = form.exec_department || null;
-        }
-
-        if (categoryFieldConfig?.labelName === "Client Name") {
-          body.client_name = form.employee_name || null;
-        }
-
-        // ✅ FIX: Safely set gst_tax_percent
-        body.gst_tax_percent = showGstTaxField && form.gst_tax_percent ? parseFloat(form.gst_tax_percent) : null;
-        body.gst_tax_amount = showGstTaxField && form.gst_tax_percent ? gstTaxAmount : null;
-
-        if (!options.show_generated_by) delete body.generated_by;
-        if (!options.show_revenue_type) delete body.revenue_type;
-        if (!options.show_patient_fields) {
-          delete body.patient_name;
-          delete body.patient_place;
-        }
-        if (!options.show_client_name) delete body.client_name;
-        if (!options.show_gst_number) delete body.gst_number;
-        if (!options.show_tax_invoice_number) delete body.tax_invoice_number;
-
-        if (requireItemsForCategory) {
-          body.items = cleanItems || [];
-        } else {
-          delete body.items;
-        }
-        if (removeInvoice && isEditing) body.remove_invoice = "true";
+        formData.delete("amount");
+        formData.set("amount", String(parseFloat(form.amount) || 0));
       }
-
-      const url = `/${apiBase}/entries`;
-      if (isEditing) {
-        await api.put(`${url}/${editingEntry.id}`, body, config);
-        toast.success("Entry updated successfully.");
+      if (showGstTaxField && form.gst_tax_percent) {
+        formData.set("gst_tax_percent", String(parseFloat(form.gst_tax_percent) || 0));
       } else {
-        await api.post(url, body, config);
-        toast.success("Entry added successfully.");
+        formData.delete("gst_tax_percent");
       }
-      setInvoiceFile(null);
-      setRemoveInvoice(false);
-      if (typeof onSaved === "function") await onSaved();
-      onClose();
-         } catch (error) {
-      const responseData = error.response?.data;
-      
-      if (responseData?.errors && Array.isArray(responseData.errors) && responseData.errors.length > 0) {
-        console.error("Server Error Details:", responseData.errors[0]); 
-        toast.error(responseData.errors[0]);
+      if (invoiceFile) formData.append("invoice", invoiceFile);
+      if (removeInvoice && isEditing) formData.append("remove_invoice", "true");
+      body = formData;
+      config = { headers: { "Content-Type": "multipart/form-data" } };
+    } else {
+      body = { ...form, ...apt };
+      body.amount = requireItemsForCategory ? itemsTotalCalc : (parseFloat(form.amount) || 0);
+      body.payment_type = getFinalPaymentType() || null;
+      if (showCategoryFields) {
+        body.employee_name = categoryFieldConfig.showEmployeeName
+          ? (form.employee_name || null)
+          : null;
+        body.purpose = form.purpose || null;
+        body.vehicle_type = form.vehicle_type || null;
+        body.exec_department = form.exec_department || null;
+      }
+      // ✅ Removed: bad "labelName === 'Client Name'" block.
+      body.gst_tax_percent = showGstTaxField && form.gst_tax_percent ? parseFloat(form.gst_tax_percent) : null;
+      body.gst_tax_amount = showGstTaxField && form.gst_tax_percent ? gstTaxAmount : null;
+      if (!options.show_generated_by) delete body.generated_by;
+      if (!options.show_revenue_type) delete body.revenue_type;
+      if (!options.show_patient_fields) {
+        delete body.patient_name;
+        delete body.patient_place;
+      }
+      if (!options.show_client_name && form.category !== "Referrals & Deposits") {
+        delete body.client_name;
+      }
+      if (!options.show_gst_number) delete body.gst_number;
+      if (!options.show_tax_invoice_number) delete body.tax_invoice_number;
+      if (requireItemsForCategory) {
+        body.items = cleanItems || [];
       } else {
-        console.error("Server Error Details:", responseData); 
-        toast.error(responseData?.message || "Something went wrong while saving the entry.");
+        delete body.items;
       }
-    } finally { setSaving(false); }
-  };
+      if (removeInvoice && isEditing) body.remove_invoice = "true";
+    }
+
+    const url = `/${apiBase}/entries`;
+    if (isEditing) {
+      await api.put(`${url}/${editingEntry.id}`, body, config);
+      toast.success("Entry updated successfully.");
+    } else {
+      await api.post(url, body, config);
+      toast.success("Entry added successfully.");
+    }
+    setInvoiceFile(null);
+    setRemoveInvoice(false);
+    if (typeof onSaved === "function") await onSaved();
+    onClose();
+  } catch (error) {
+    const responseData = error.response?.data;
+    if (responseData?.errors && Array.isArray(responseData.errors) && responseData.errors.length > 0) {
+      console.error("Server Error Details:", responseData.errors[0]);
+      toast.error(responseData.errors[0]);
+    } else {
+      console.error("Server Error Details:", responseData);
+      toast.error(responseData?.message || "Something went wrong while saving the entry.");
+    }
+  } finally { setSaving(false); }
+};
 
   const submitSalaryEntries = async () => {
     setSaving(true);
@@ -1676,6 +1636,11 @@ export default function FinanceEntryForm({
           <input name="client_name" value={form.client_name || ""} onChange={handleChange}
                  placeholder="Enter the client name" className="form-control" required />
         </div>
+         <div className="form-group">
+        <label className="form-label">Employee Name</label>
+        <input name="employee_name" value={form.employee_name || ""} onChange={handleChange}
+               placeholder="Enter employee name" className="form-control" />
+        </div>
         <div className="form-group">
           <label className="form-label">Amount (₹) <Star /></label>
           <input type="number" step="0.01" min="0" name="amount" value={form.amount}
@@ -1792,79 +1757,148 @@ export default function FinanceEntryForm({
     </>
   );
 
-  const renderCategoryFields = () => {
-    if (!showCategoryFields) return null;
-    const config = categoryFieldConfig;
-    return (
-      <>
-        {config.showEmployeeName && (
-          <div className="form-group">
-            <label className="form-label">{config.labelName || "Name"} <Star /></label>
-            <input name="employee_name" value={form.employee_name || ""} onChange={handleChange}
-                   placeholder={`Enter ${config.labelName || "name"}`} className="form-control" required />
-          </div>
-        )}
-        {config.showVehicleType && (
-          <div className="form-group">
-            <label className="form-label">{config.labelVehicle || "Vehicle Type"} <Star /></label>
-            <input name="vehicle_type" value={form.vehicle_type || ""} onChange={handleChange}
-                   placeholder="e.g. Car, Bike, Cab" className="form-control" required />
-          </div>
-        )}
+const renderCategoryFields = () => {
+  if (!showCategoryFields) return null;
+  const config = categoryFieldConfig;
+  const isReferrals = form.category === "Referrals & Deposits";
 
-        <div className="form-row">
-          {options.show_client_name && (
-            <div className="form-group">
-              <label className="form-label">Client Name <Star /></label>
-              <input name="client_name" value={form.client_name || ""} onChange={handleChange}
-                     placeholder="Enter the client name" className="form-control" required />
-            </div>
-          )}
-          {options.show_gst_number && (
-            <div className="form-group">
-              <label className="form-label">GST Number <Star /></label>
-              <input name="gst_number" value={form.gst_number || ""} onChange={handleChange}
-                     placeholder="e.g. 22AAAAA0000A1Z5" className="form-control" required />
-            </div>
-          )}
-        </div>
-
-        {options.show_generated_by && (
-          <div className="form-group">
-            <label className="form-label">Generated By <Star /></label>
-            <input name="generated_by" value={form.generated_by || ""} onChange={handleChange}
-                   placeholder="Enter employee name" className="form-control" required />
-          </div>
-        )}
-
-        {options.show_revenue_type && (
-          <div className="form-group">
-            <label className="form-label">Revenue Type <Star /></label>
-            <select name="revenue_type" value={form.revenue_type} onChange={handleChange}
-                    className="form-control" required>
-              {revenueTypes.map((rt) => (<option key={rt} value={rt}>{rt}</option>))}
-            </select>
-          </div>
-        )}
-
-        {config.showPurpose && (
-          <div className="form-group">
-            <label className="form-label">Purpose <Star /></label>
-            <input name="purpose" value={form.purpose || ""} onChange={handleChange}
-                   placeholder="Brief purpose" className="form-control" required />
-          </div>
-        )}
-
+  return (
+    <>
+      {/* Employee / Name field — for Referrals this is labelled "Employee Name" */}
+      {config.showEmployeeName && (
         <div className="form-group">
-          <label className="form-label">Remarks <Star /></label>
-          <textarea name="remarks" value={form.remarks || ""} onChange={handleChange} rows={3}
-                    placeholder="Detailed remarks (required)" className="form-control" required />
+          <label className="form-label">{config.labelName || "Name"} <Star /></label>
+          <input
+            name="employee_name"
+            value={form.employee_name || ""}
+            onChange={handleChange}
+            placeholder={`Enter ${config.labelName || "name"}`}
+            className="form-control"
+            required
+          />
         </div>
+      )}
 
-        {renderInvoiceField()}
-      </>
-    );
-  };
+      {/* ✅ For Referrals & Deposits: a separate, independent Client Name field */}
+      {isReferrals && (
+        <div className="form-group">
+          <label className="form-label">Client Name <Star /></label>
+          <input
+            name="client_name"
+            value={form.client_name || ""}
+            onChange={handleChange}
+            placeholder="Enter client name"
+            className="form-control"
+            required
+          />
+        </div>
+      )}
+
+      {config.showVehicleType && (
+        <div className="form-group">
+          <label className="form-label">{config.labelVehicle || "Vehicle Type"} <Star /></label>
+          <input
+            name="vehicle_type"
+            value={form.vehicle_type || ""}
+            onChange={handleChange}
+            placeholder="e.g. Car, Bike, Cab"
+            className="form-control"
+            required
+          />
+        </div>
+      )}
+
+      <div className="form-row">
+        {options.show_client_name && !isReferrals && (
+          <div className="form-group">
+            <label className="form-label">Client Name <Star /></label>
+            <input
+              name="client_name"
+              value={form.client_name || ""}
+              onChange={handleChange}
+              placeholder="Enter the client name"
+              className="form-control"
+              required
+            />
+          </div>
+        )}
+        {options.show_gst_number && (
+          <div className="form-group">
+            <label className="form-label">GST Number <Star /></label>
+            <input
+              name="gst_number"
+              value={form.gst_number || ""}
+              onChange={handleChange}
+              placeholder="e.g. 22AAAAA0000A1Z5"
+              className="form-control"
+              required
+            />
+          </div>
+        )}
+      </div>
+
+      {options.show_generated_by && (
+        <div className="form-group">
+          <label className="form-label">Generated By <Star /></label>
+          <input
+            name="generated_by"
+            value={form.generated_by || ""}
+            onChange={handleChange}
+            placeholder="Enter employee name"
+            className="form-control"
+            required
+          />
+        </div>
+      )}
+
+      {options.show_revenue_type && (
+        <div className="form-group">
+          <label className="form-label">Revenue Type <Star /></label>
+          <select
+            name="revenue_type"
+            value={form.revenue_type}
+            onChange={handleChange}
+            className="form-control"
+            required
+          >
+            {revenueTypes.map((rt) => (
+              <option key={rt} value={rt}>{rt}</option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {config.showPurpose && (
+        <div className="form-group">
+          <label className="form-label">Purpose <Star /></label>
+          <input
+            name="purpose"
+            value={form.purpose || ""}
+            onChange={handleChange}
+            placeholder="Brief purpose"
+            className="form-control"
+            required
+          />
+        </div>
+      )}
+
+      <div className="form-group">
+        <label className="form-label">Remarks <Star /></label>
+        <textarea
+          name="remarks"
+          value={form.remarks || ""}
+          onChange={handleChange}
+          rows={3}
+          placeholder="Detailed remarks (required)"
+          className="form-control"
+          required
+        />
+      </div>
+
+      {renderInvoiceField()}
+    </>
+  );
+};
 
   const renderLedgerFields = () => {
     const isEditingLedger = editingEntry && editingEntry._type === "ledger";

@@ -653,7 +653,12 @@ export default function SuperAdminDashboard() {
   const isAdminView = activeDept === ADMIN_DEPT_KEY;
   const isSalaryCategory = selectedCategory === SALARY_LABEL;
 
-  const showEmployeeNameCol = isSalaryCategory || isAdminView;
+  const showEmployeeNameCol =
+  isSalaryCategory ||
+  isAdminView ||
+  activeDept === "PCM" ||
+  activeDept === "Everglades";
+
   const showClientNameCol = !isSalaryCategory && !isAdminView;
 
   const showCapitalButton = isCorporateView;
@@ -1271,12 +1276,17 @@ export default function SuperAdminDashboard() {
                       <table className="data-table">
                         <thead>
                           <tr>
-                            <th>Date</th><th>Patient</th><th>Test</th><th>Employee</th>
-                            <th>Apartment</th>
-                            <th className="text-right">Total Paid</th><th>Payment Type</th>
-                            <th>Referral By</th><th className="text-right">Referral Amount</th>
+                            <th>Date</th>
+                            <th>Patient Name</th>
+                            <th>Test</th>
+                            <th className="text-right">Total Paid</th>
+                            <th>Payment Type</th>
+                            <th>Account Name</th>
+                            <th>Account Manager</th>
+                            <th>Referral Name</th>
+                            <th className="text-right">Referral Commission</th>
                             <th>Referral Payment Type</th>
-                            <th style={{ minWidth: remarkCellStyle.minWidth }}>Remarks</th>
+                            <th style={{ minWidth: remarkCellStyle.minWidth }}>Comments</th>
                             <th>Actions</th>
                           </tr>
                         </thead>
@@ -1286,10 +1296,10 @@ export default function SuperAdminDashboard() {
                               <td style={{ whiteSpace: "nowrap" }}>{e.entry_date}</td>
                               <td>{e.patient_name}</td>
                               <td>{e.test_name}</td>
-                              <td>{e.employee_name || "—"}</td>
-                              <td>{e.apartment_name || e.manual_apartment_name || "—"}</td>
                               <td className="text-right" style={{ fontWeight: 600 }}>{formatCurrency(e.total_amount_paid)}</td>
                               <td>{renderPaymentBadge(e.payment_type)}</td>
+                              <td>{e.apartment_name || e.manual_apartment_name || "—"}</td>
+                              <td>{e.employee_name || "—"}</td>
                               <td>{e.referral_by || "—"}</td>
                               <td className="text-right">{formatCurrency(e.referral_amount)}</td>
                               <td>{renderPaymentBadge(e.referral_payment_type)}</td>
@@ -1325,10 +1335,10 @@ export default function SuperAdminDashboard() {
                             <table className="data-table">
                               <thead>
                                 <tr>
-                                  <th>Date</th><th>Type</th><th>Category</th><th>Employee</th>
+                                  <th>Date</th><th>Type</th><th>Category</th><th>Account Manager</th>
                                   <th className="text-right">Amount</th><th>Payment Type</th><th>Purpose</th>
                                   <th className="text-right">Salary</th><th className="text-right">Allowance</th>
-                                  <th style={{ minWidth: remarkCellStyle.minWidth }}>Remarks</th>
+                                  <th style={{ minWidth: remarkCellStyle.minWidth }}>Comments</th>
                                   <th className="text-right">Actions</th>
                                 </tr>
                               </thead>
@@ -1383,9 +1393,9 @@ export default function SuperAdminDashboard() {
                           <table className="data-table">
                             <thead>
                               <tr>
-                                <th>Date</th><th>Category</th><th>Employee</th>
+                                <th>Date</th><th>Category</th><th>Account Manager</th>
                                 <th className="text-right">Amount</th><th>Payment Type</th>
-                                <th style={{ minWidth: remarkCellStyle.minWidth }}>Remarks</th>
+                                <th style={{ minWidth: remarkCellStyle.minWidth }}>Comments</th>
                                 <th className="text-right">Actions</th>
                               </tr>
                             </thead>
@@ -1444,13 +1454,13 @@ export default function SuperAdminDashboard() {
                   </div>
                 ) : (
                   <FinanceTable
-                    entries={filteredDeptEntries.map(withExecLabel)}
-                    currentDepartment={activeDept}
-                    administrationView={isAdminView}
-                    showEmployeeName={showEmployeeNameCol}
-                    showClientName={showClientNameCol}
-                    onView={(entry) => setViewEntry({ type: "finance", data: entry })}
-                  />
+  entries={filteredDeptEntries.map(withExecLabel)}
+  currentDepartment={activeDept}
+  administrationView={isAdminView}
+  showEmployeeName={showEmployeeNameCol}   // ← this controls the Employee Name column
+  showClientName={showClientNameCol}       // ← this controls the Client Name column
+  onView={(entry) => setViewEntry({ type: "finance", data: entry })}
+/>
                 )}
                 {renderPagination()}
               </div>

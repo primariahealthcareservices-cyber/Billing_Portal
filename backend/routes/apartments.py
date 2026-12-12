@@ -9,7 +9,10 @@ from models import db, Organization, OrganizationAssignment, User, FinanceEntry,
 apartments_bp = Blueprint("apartments", __name__, url_prefix="/api/apartments")
 
 REQUIRED_MASTER = ("organization_type", "organization_name", "address", "city", "state", "phone_number")
-REQUIRED_ASSIGNMENT = ("department_type", "primaria_account_manager", "transaction_owner")
+# transaction_owner stays required (this is the "Primaria Account Manager" field in the UI)
+# primaria_account_manager is now OPTIONAL (this is the "Transaction Owner" field in the UI)
+REQUIRED_ASSIGNMENT = ("department_type", "transaction_owner")
+
 
 def _validate(data, fields):
     errors = []
@@ -18,9 +21,11 @@ def _validate(data, fields):
             errors.append(f"{f.replace('_', ' ').title()} is required.")
     return errors
 
+
 def _get_user_department(user_id):
     user = User.query.get(user_id)
     return user.department if user else None
+
 
 def _safe_serialize(assignment):
     """Safely extract data from both OrganizationAssignment and Organization."""
@@ -38,8 +43,9 @@ def _safe_serialize(assignment):
         "department_type": assignment.department_type or "—",
         "primaria_account_manager": assignment.primaria_account_manager or "—",
         "transaction_owner": assignment.transaction_owner or "—",
-        "created_at": assignment.created_at.isoformat() if assignment.created_at else None
+        "created_at": assignment.created_at.isoformat() if assignment.created_at else None,
     }
+
 
 @apartments_bp.route("", methods=["GET"])
 @jwt_required()
@@ -51,17 +57,23 @@ def list_apartments():
     rows = query.order_by(OrganizationAssignment.created_at.desc()).all()
     return jsonify({"apartments": [_safe_serialize(a) for a in rows]}), 200
 
+
 @apartments_bp.route("/suggestions", methods=["GET"])
 @jwt_required()
 def suggest_organizations():
     query = request.args.get("q", "").strip()
     if not query or len(query) < 2:
         return jsonify({"suggestions": []}), 200
-    
+
     results = Organization.query.filter(Organization.organization_name.ilike(f"%{query}%")).limit(5).all()
     suggestions = []
     for org in results:
-        last_assignment = OrganizationAssignment.query.filter_by(organization_id=org.id).order_by(OrganizationAssignment.created_at.desc()).first()
+        last_assignment = (
+            OrganizationAssignment.query
+            .filter_by(organization_id=org.id)
+            .order_by(OrganizationAssignment.created_at.desc())
+            .first()
+        )
         suggestions.append({
             "id": org.id,
             "organization_name": org.organization_name,
@@ -75,19 +87,22 @@ def suggest_organizations():
         })
     return jsonify({"suggestions": suggestions}), 200
 
+
 @apartments_bp.route("", methods=["POST"])
 @jwt_required()
 def create_apartment():
     user_id = int(get_jwt_identity())
     data = request.get_json(silent=True) or {}
-    
+
     errors = _validate(data, REQUIRED_MASTER + REQUIRED_ASSIGNMENT)
     if errors:
         return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
     user_dept = _get_user_department(user_id)
-    
-    org = Organization.query.filter(Organization.organization_name.ilike(data["organization_name"])).first()
+
+    org = Organization.query.filter(
+        Organization.organization_name.ilike(data["organization_name"])
+    ).first()
     if not org:
         org = Organization(
             organization_type=data["organization_type"].strip(),
@@ -100,27 +115,33 @@ def create_apartment():
         db.session.add(org)
         db.session.flush()
     else:
-        if not org.address and data.get("address"): org.address = data["address"].strip()
-    
+        if not org.address and data.get("address"):
+            org.address = data["address"].strip()
+
     assignment = OrganizationAssignment(
         organization_id=org.id,
         department=user_dept,
         department_type=data["department_type"].strip(),
-        primaria_account_manager=data["primaria_account_manager"].strip(),
         transaction_owner=data["transaction_owner"].strip(),
-        user_id=user_id
+        # Transaction Owner (UI) → primaria_account_manager is now OPTIONAL
+        primaria_account_manager=(data.get("primaria_account_manager") or "").strip() or None,
+        user_id=user_id,
     )
     db.session.add(assignment)
     db.session.commit()
-    
-    return jsonify({"message": "Organization assignment saved!", "apartment": _safe_serialize(assignment)}), 201
+
+    return jsonify({
+        "message": "Organization assignment saved!",
+        "apartment": _safe_serialize(assignment),
+    }), 201
+
 
 @apartments_bp.route("/<int:apt_id>", methods=["PUT"])
 @jwt_required()
 def update_apartment(apt_id):
     user_id = int(get_jwt_identity())
     assignment = OrganizationAssignment.query.get(apt_id)
-    
+
     if not assignment:
         return jsonify({"message": "Assignment not found."}), 404
     if assignment.department != _get_user_department(user_id):
@@ -132,34 +153,54 @@ def update_apartment(apt_id):
         return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
     assignment.department_type = data["department_type"].strip()
-    assignment.primaria_account_manager = data["primaria_account_manager"].strip()
     assignment.transaction_owner = data["transaction_owner"].strip()
-    
+
+    # Transaction Owner (UI) → primaria_account_manager is OPTIONAL.
+    # Only update if the client sent the key; "" or null clears it.
+    if "primaria_account_manager" in data:
+        assignment.primaria_account_manager = (
+            (data.get("primaria_account_manager") or "").strip() or None
+        )
+
     org = assignment.organization
     if org:
-        if "address" in data: org.address = data["address"].strip()
-        if "city" in data: org.city = data["city"].strip()
-        if "state" in data: org.state = data["state"].strip()
-        if "phone_number" in data: org.phone_number = data["phone_number"].strip()
-    
+        if "address" in data:
+            org.address = (data.get("address") or "").strip()
+        if "city" in data:
+            org.city = (data.get("city") or "").strip()
+        if "state" in data:
+            org.state = (data.get("state") or "").strip()
+        if "phone_number" in data:
+            org.phone_number = (data.get("phone_number") or "").strip()
+
     db.session.commit()
-    return jsonify({"message": "Assignment updated.", "apartment": _safe_serialize(assignment)}), 200
+    return jsonify({
+        "message": "Assignment updated.",
+        "apartment": _safe_serialize(assignment),
+    }), 200
+
 
 @apartments_bp.route("/<int:apt_id>", methods=["DELETE"])
 @jwt_required()
 def delete_apartment(apt_id):
     user_id = int(get_jwt_identity())
     assignment = OrganizationAssignment.query.get(apt_id)
-    
+
     if not assignment:
         return jsonify({"message": "Assignment not found."}), 404
     if assignment.department != _get_user_department(user_id):
         return jsonify({"message": "Permission denied."}), 403
-        
-    FinanceEntry.query.filter_by(apartment_id=apt_id).update({"apartment_id": None}, synchronize_session=False)
-    CaredxLabEntry.query.filter_by(apartment_id=apt_id).update({"apartment_id": None}, synchronize_session=False)
-    CaredxExpense.query.filter_by(apartment_id=apt_id).update({"apartment_id": None}, synchronize_session=False)
-    
+
+    FinanceEntry.query.filter_by(apartment_id=apt_id).update(
+        {"apartment_id": None}, synchronize_session=False
+    )
+    CaredxLabEntry.query.filter_by(apartment_id=apt_id).update(
+        {"apartment_id": None}, synchronize_session=False
+    )
+    CaredxExpense.query.filter_by(apartment_id=apt_id).update(
+        {"apartment_id": None}, synchronize_session=False
+    )
+
     db.session.delete(assignment)
     db.session.commit()
     return jsonify({"message": "Assignment deleted."}), 200

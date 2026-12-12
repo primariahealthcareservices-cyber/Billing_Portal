@@ -22,17 +22,17 @@ export default function CaredxLabTable({ entries, onEdit, onDelete }) {
         <thead>
           <tr>
             <th>Date</th>
-            <th>Employee</th>
-            <th>Patient</th>
+            <th>Account Manager</th>
+            <th>Patient Name</th>
             <th>Test</th>
             <th className="text-right">Total Paid</th>
             <th className="text-right">Cash</th>
             <th className="text-right">Online</th>
             <th>Payment Type</th>
             <th className="text-right">Paid to Other Labs</th>
-            <th>Referral By</th>
-            <th className="text-right">Referral Amount</th>
-            <th>Remarks</th>
+            <th>Referral Name</th>
+            <th className="text-right">Referral Commission</th>
+            <th>Comments</th>
             <th className="text-right">Actions</th>
           </tr>
         </thead>
@@ -53,20 +53,10 @@ export default function CaredxLabTable({ entries, onEdit, onDelete }) {
               <td>{entry.expense_details || "—"}</td>
               <td className="text-right">
                 <div style={{ display: "inline-flex", gap: 8 }}>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => onEdit(entry)}
-                    title="Edit"
-                  >
+                  <button type="button" className="btn btn-secondary" onClick={() => onEdit(entry)} title="Edit">
                     <Pencil size={14} />
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => onDelete(entry)}
-                    title="Delete"
-                  >
+                  <button type="button" className="btn btn-secondary" onClick={() => onDelete(entry)} title="Delete">
                     <Trash2 size={14} />
                   </button>
                 </div>

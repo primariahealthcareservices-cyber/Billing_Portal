@@ -35,21 +35,25 @@ export default function EntryViewModal({ entry, type, onClose }) {
   if (type === "lab") {
     fields = [
       ["Date", entry.entry_date],
-      ["Patient", entry.patient_name],
+      ["Patient Name", entry.patient_name],
       ["Test", entry.test_name],
-      ["Employee", entry.employee_name],
       ["Total Paid", formatCurrency(entry.total_amount_paid)],
-      ["Referral By", entry.referral_by],
-      ["Referral Amount", formatCurrency(entry.referral_amount)],
+      ["Payment Type", entry.payment_type],
+      ["Account Name", entry.apartment_name || entry.manual_apartment_name],
+      ["City/Town", entry.city],
+      ["Account Manager", entry.employee_name],
+      ["Referral Name", entry.referral_by],
+      ["Referral Commission", formatCurrency(entry.referral_amount)],
+      ["Referral Payment Type", entry.referral_payment_type],
       ["Paid to Other Labs", formatCurrency(entry.paid_to_other_labs)],
-      ["Remarks", entry.remarks],
+      ["Comments", entry.expense_details],
     ];
   } else if (type === "expense") {
     fields = [
       ["Date", entry.expense_date],
       ["Category", entry.category],
       ["Amount", formatCurrency(entry.amount)],
-      ["Remarks", entry.remarks],
+      ["Comments", entry.remarks],
     ];
   } else if (entry._type === "ledger" || entry.category === "Ledger") {
     // ✅ Ledger entries
@@ -59,7 +63,7 @@ export default function EntryViewModal({ entry, type, onClose }) {
       ["Total Amount", formatCurrency(entry.total_amount || entry.amount)],
       ["Paid", formatCurrency(entry.paid)],
       ["Balance", formatCurrency(entry.balance)],
-      ["Remarks", entry.remarks],
+      ["Comments", entry.remarks],
     ];
     invoiceUrl = entry.invoice_url;
     invoiceName = entry.invoice_original_name;
@@ -79,7 +83,7 @@ export default function EntryViewModal({ entry, type, onClose }) {
       ["GST Number", entry.gst_number],
       ["GST Tax %", entry.gst_tax_percent],
       ["Tax Invoice No.", entry.tax_invoice_number],
-      ["Remarks", entry.remarks],
+      ["Comments", entry.remarks],
     ];
     invoiceUrl = entry.invoice_url;
     invoiceName = entry.invoice_original_name || entry.invoice_filename;

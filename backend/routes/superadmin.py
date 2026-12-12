@@ -539,6 +539,25 @@ def department_options(department):
     return jsonify(response), 200
 
 
+def _lab_entry_dicts(entries):
+    """Lab entries with the account (organization) name and city attached."""
+    ids = {e.apartment_id for e in entries if e.apartment_id}
+    assignments = {}
+    if ids:
+        rows = OrganizationAssignment.query.filter(OrganizationAssignment.id.in_(ids)).all()
+        assignments = {a.id: a for a in rows}
+
+    result = []
+    for e in entries:
+        d = e.to_dict()
+        assignment = assignments.get(e.apartment_id)
+        org = assignment.organization if assignment else None
+        d["apartment_name"] = org.organization_name if org else e.manual_apartment_name
+        d["city"] = org.city if org else None
+        result.append(d)
+    return result
+
+
 def _get_caredx_entries_and_summary(for_summary=False):
     start_date = _parse_date(request.args.get("start_date"))
     end_date = _parse_date(request.args.get("end_date"))
@@ -650,7 +669,7 @@ def _get_caredx_entries_and_summary(for_summary=False):
         expenses = all_expenses
 
     if not for_summary:
-        return {"lab_entries": [e.to_dict() for e in lab_entries], "expenses": expenses}
+        return {"lab_entries": _lab_entry_dicts(lab_entries), "expenses": expenses}
 
     def build_lab_summary(entries):
         total_income = sum(float(e.total_amount_paid) for e in entries)

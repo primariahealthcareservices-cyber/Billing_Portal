@@ -247,9 +247,11 @@ class User(db.Model):
     temp_otp = db.Column(db.String(10), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     entries = db.relationship("FinanceEntry", backref="creator", lazy=True)
-    
-    # Relationship to organization assignments
-    assignments = db.relationship("OrganizationAssignment", backref="user", lazy=True, cascade="all, delete-orphan")
+
+    assignments = db.relationship(
+        "OrganizationAssignment", backref="user",
+        lazy=True, cascade="all, delete-orphan",
+    )
 
     def set_password(self, raw_password):
         self.password_hash = generate_password_hash(raw_password)
@@ -304,17 +306,16 @@ class Organization(db.Model):
         }
 
 
-# ---------- Organization Assignment Model ----------
 class OrganizationAssignment(db.Model):
     __tablename__ = "organization_assignments"
     id = db.Column(db.Integer, primary_key=True)
-    
+
     organization_id = db.Column(db.Integer, db.ForeignKey("organization.id"), nullable=False)
-    
+
     department = db.Column(db.String(100), nullable=False)
     department_type = db.Column(db.String(100), nullable=False)
-    primaria_account_manager = db.Column(db.String(255), nullable=False)
-    transaction_owner = db.Column(db.String(255), nullable=False)
+    primaria_account_manager = db.Column(db.String(255), nullable=True)   # ✅ optional
+    transaction_owner = db.Column(db.String(255), nullable=False)         # ✅ required
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
@@ -333,8 +334,8 @@ class OrganizationAssignment(db.Model):
             "phone_number": org.phone_number if org else "—",
             "department": self.department,
             "department_type": self.department_type,
-            "primaria_account_manager": self.primaria_account_manager,
-            "transaction_owner": self.transaction_owner,
+            "primaria_account_manager": self.primaria_account_manager or "—",
+            "transaction_owner": self.transaction_owner or "—",
         }
 
 
@@ -375,8 +376,10 @@ class FinanceEntry(db.Model):
     invoice_original_name = db.Column(db.String(255), nullable=True)
     invoice_mimetype = db.Column(db.String(100), nullable=True)
 
-    # --- NEW ORGANIZATION ASSIGNMENT COLUMNS ---
-    apartment_id = db.Column(db.Integer, db.ForeignKey("organization_assignments.id"), nullable=True, index=True)
+    apartment_id = db.Column(
+        db.Integer, db.ForeignKey("organization_assignments.id"),
+        nullable=True, index=True,
+    )
     manual_apartment_name = db.Column(db.String(150), nullable=True)
     assignment = db.relationship("OrganizationAssignment", backref="entries", lazy="joined")
 
@@ -394,7 +397,6 @@ class FinanceEntry(db.Model):
     )
 
     def to_dict(self):
-        # ✅ FIX: Safely check if assignment and organization exist
         apt_name = None
         if self.assignment and self.assignment.organization:
             apt_name = self.assignment.organization.organization_name
@@ -430,7 +432,6 @@ class FinanceEntry(db.Model):
             "purpose": self.purpose,
             "team": self.team,
             "remarks": self.remarks,
-            # --- NEW ORGANIZATION ASSIGNMENT COLUMNS ---
             "apartment_id": self.apartment_id,
             "manual_apartment_name": self.manual_apartment_name,
             "apartment_name": apt_name,
@@ -480,7 +481,10 @@ def auto_assign_payment_type(mapper, connection, target):
 class FinanceEntryItem(db.Model):
     __tablename__ = "finance_entry_items"
     id = db.Column(db.Integer, primary_key=True)
-    finance_entry_id = db.Column(db.Integer, db.ForeignKey("finance_entries.id", ondelete="CASCADE"), nullable=False)
+    finance_entry_id = db.Column(
+        db.Integer, db.ForeignKey("finance_entries.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     item_name = db.Column(db.String(200), nullable=False)
     quantity = db.Column(db.Numeric(12, 2), nullable=False, default=1)
     unit_price = db.Column(db.Numeric(14, 2), nullable=False, default=0)
@@ -622,6 +626,7 @@ class CaredxLabEntry(db.Model):
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
 
+
 # ---------- CaredxExpense model ----------
 class CaredxExpense(db.Model):
     __tablename__ = "caredx_expenses"
@@ -656,6 +661,7 @@ class CaredxExpense(db.Model):
             "manual_apartment_name": self.manual_apartment_name,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
+
 
 # ---------- SalesEnterpriseKPI model ----------
 class SalesEnterpriseKPI(db.Model):
@@ -834,6 +840,41 @@ def ensure_entry_type_is_varchar():
         print(f"⚠️  Could not convert entry_type column: {exc}")
 
 
+# ✅ NEW: convert finance_entries.department from ENUM → VARCHAR(50)
+def ensure_department_is_varchar():
+    """Convert finance_entries.department from ENUM → VARCHAR(50).
+
+    The old schema used:
+        department enum('IT','PCM','MedTech','Caredx') NOT NULL
+    which rejects IT Sales / Corporate / Everglades /
+    Adminstrationfunctionalunit / ResearchDevelopment / Dental with:
+        pymysql.err.DataError (1265, "Data truncated for column 'department'")
+    """
+    from sqlalchemy import text
+    try:
+        col_type = db.session.execute(
+            text(
+                "SELECT DATA_TYPE FROM information_schema.columns "
+                "WHERE table_schema = DATABASE() "
+                "AND table_name = 'finance_entries' "
+                "AND column_name = 'department'"
+            )
+        ).scalar()
+
+        if col_type and str(col_type).lower() in ("enum", "char"):
+            db.session.execute(text(
+                "ALTER TABLE finance_entries "
+                "MODIFY COLUMN department VARCHAR(50) NOT NULL"
+            ))
+            db.session.commit()
+            print(f"✅ Converted finance_entries.department from {col_type} → VARCHAR(50)")
+        else:
+            print(f"ℹ️  finance_entries.department is already {col_type or 'VARCHAR'}.")
+    except Exception as exc:
+        db.session.rollback()
+        print(f"⚠️  Could not convert department column: {exc}")
+
+
 def ensure_user_role_is_varchar():
     from sqlalchemy import text
     try:
@@ -951,22 +992,28 @@ def migrate_all_categories():
     migrated = 0
     try:
         for old, new in LEGACY_CATEGORY_MAP.items():
-            if old == new: continue
+            if old == new:
+                continue
             try:
                 count = db.session.query(FinanceEntry).filter(FinanceEntry.category == old).count()
                 if count > 0:
-                    db.session.execute(update(FinanceEntry).where(FinanceEntry.category == old).values(category=new))
+                    db.session.execute(
+                        update(FinanceEntry).where(FinanceEntry.category == old).values(category=new)
+                    )
                     migrated += count
             except Exception as exc:
                 db.session.rollback()
                 print(f"⚠️  FinanceEntry migration skipped for '{old}': {exc}")
 
         for old, new in LEGACY_CATEGORY_MAP.items():
-            if old == new: continue
+            if old == new:
+                continue
             try:
                 count = db.session.query(CaredxExpense).filter(CaredxExpense.category == old).count()
                 if count > 0:
-                    db.session.execute(update(CaredxExpense).where(CaredxExpense.category == old).values(category=new))
+                    db.session.execute(
+                        update(CaredxExpense).where(CaredxExpense.category == old).values(category=new)
+                    )
                     migrated += count
             except Exception as exc:
                 db.session.rollback()

@@ -101,10 +101,10 @@ export default function FinanceTable({
           <th>Date</th>
           <th>Type</th>
           <th>Category</th>
-          <th>Employee Name</th>
+          <th>Account Manager</th>
           <th className="text-right">Amount</th>
           <th>Payment Type</th>
-          <th>Remarks</th>
+          <th>Comments</th>
           <th className="text-right">Actions</th>
         </tr>
       );
@@ -117,14 +117,14 @@ export default function FinanceTable({
           <th>Date</th>
           <th>Type</th>
           <th>Category</th>
-          <th>Employee Name</th>
+          <th>Account Manager</th>
           <th className="text-right">Amount</th>
           <th>Payment Type</th>
           <th>Exec Dept</th>
           <th className="text-right">Salary</th>
           <th className="text-right">Allowance</th>
           {showClientName && <th>Client Name</th>}
-          <th>Remarks</th>
+          <th>Comments</th>
           <th className="text-right">Actions</th>
         </tr>
       );
@@ -136,11 +136,11 @@ export default function FinanceTable({
         <th>Date</th>
         <th>Type</th>
         <th>Category</th>
-        {showEmployeeName && <th>Employee Name</th>}
+        {showEmployeeName && <th>Account Manager</th>}
         {showClientName && <th>Client Name</th>}
         <th className="text-right">Amount</th>
         <th>Payment Type</th>
-        <th>Remarks</th>
+        <th>Comments</th>
         <th className="text-right">Actions</th>
       </tr>
     );

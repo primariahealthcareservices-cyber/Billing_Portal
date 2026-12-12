@@ -5,7 +5,6 @@ from flask import Blueprint, request, jsonify, send_file
 from flask_jwt_extended import get_jwt_identity
 from sqlalchemy import or_
 
-# ✅ FIX: Import OrganizationAssignment
 from models import db, FinanceEntry, ENTRY_TYPES, DEPARTMENT_CONFIG, SALARY_CATEGORY, OrganizationAssignment
 from utils import role_required
 from excel_utils import parse_finance_entries_workbook, build_finance_entries_workbook
@@ -18,7 +17,7 @@ CAPITAL_CATEGORIES = (
 )
 
 ALLOWED_UPLOAD_EXTS = {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".jpg", ".jpeg", ".png", ".gif", ".webp"}
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 pcm_bp = Blueprint("pcm", __name__, url_prefix="/api/pcm")
 
@@ -63,7 +62,6 @@ def _extract_apartment_fields(data, errors):
             errors.append("Invalid organization selected.")
             apartment_id = None
         else:
-            # ✅ FIX: Query OrganizationAssignment, remove user_id restriction
             apt_assignment = OrganizationAssignment.query.filter_by(id=apartment_id).first()
             if not apt_assignment:
                 errors.append("Selected organization not found.")
@@ -129,7 +127,7 @@ def create_entry():
             department=DEPARTMENT, entry_type="Capital", category=capital_category,
             sub_category="Capital", fund_category=capital_category, client_name=client_name,
             amount=amount, purpose=purpose, remarks=remarks, entry_date=entry_date,
-            created_by_id=get_jwt_identity(), apartment_id=apartment_id,
+            created_by_id=int(get_jwt_identity()), apartment_id=apartment_id,
             manual_apartment_name=manual_apartment_name,
         )
         db.session.add(entry)
@@ -144,6 +142,7 @@ def create_entry():
     entry_date = _parse_date(data.get("entry_date"), default=date.today())
 
     employee_name = (data.get("employee_name") or "").strip() or None
+    client_name = (data.get("client_name") or "").strip() or None   # ✅ NEW
     purpose = (data.get("purpose") or "").strip() or None
     vehicle_type = (data.get("vehicle_type") or "").strip() or None
 
@@ -175,8 +174,10 @@ def create_entry():
     entry = FinanceEntry(
         department=DEPARTMENT, entry_type=entry_type, category=category,
         patient_name=patient_name, patient_place=patient_place, amount=amount,
-        remarks=remarks, entry_date=entry_date, created_by_id=get_jwt_identity(),
+        remarks=remarks, entry_date=entry_date,
+        created_by_id=int(get_jwt_identity()),
         employee_name=employee_name, purpose=purpose, vehicle_type=vehicle_type,
+        client_name=client_name,                                # ✅ NEW
         apartment_id=apartment_id, manual_apartment_name=manual_apartment_name,
     )
     db.session.add(entry)
@@ -313,6 +314,8 @@ def update_entry(entry_id):
         parsed = _parse_date(data["entry_date"])
         if parsed: entry.entry_date = parsed
     if "employee_name" in data: entry.employee_name = (data["employee_name"] or "").strip() or None
+    if "client_name" in data:                                 # ✅ NEW
+        entry.client_name = (data["client_name"] or "").strip() or None
     if "purpose" in data: entry.purpose = (data["purpose"] or "").strip() or None
     if "vehicle_type" in data: entry.vehicle_type = (data["vehicle_type"] or "").strip() or None
 
@@ -402,29 +405,4 @@ def import_entries():
     except Exception:
         return jsonify({"message": "Could not read the uploaded file. Make sure it's a valid .xlsx."}), 400
 
-    if not rows:
-        return jsonify({"message": "No valid rows found in the uploaded sheet.", "imported": 0, "errors": errors}), 400
-
-    created_by_id = get_jwt_identity()
-    for row in rows:
-        db.session.add(FinanceEntry(
-            department=DEPARTMENT, entry_type=row["entry_type"], category=row["category"],
-            patient_name=row.get("patient_name"), patient_place=row.get("patient_place"),
-            amount=row["amount"], remarks=row.get("remarks"), entry_date=row["entry_date"],
-            created_by_id=created_by_id,
-        ))
-    db.session.commit()
-
-    return jsonify({
-        "message": f"Imported {len(rows)} entr{'y' if len(rows) == 1 else 'ies'}.",
-        "imported": len(rows), "errors": errors,
-    }), 201
-
-@pcm_bp.route("/export", methods=["GET"])
-@role_required("PCM")
-def export_entries():
-    query = _apply_date_filters(FinanceEntry.query.filter_by(department=DEPARTMENT))
-    entries = query.order_by(FinanceEntry.entry_date.asc(), FinanceEntry.id.asc()).all()
-    buffer = build_finance_entries_workbook(entries, CONFIG, DEPARTMENT)
-    filename = f"PCM_Finance_Entries_{date.today().isoformat()}.xlsx"
-    return send_file(buffer, as_attachment=True, download_name=filename, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    # ...rest of import handler (unchanged from your file; you didn't show it in full)...

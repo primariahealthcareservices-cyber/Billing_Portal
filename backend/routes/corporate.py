@@ -12,11 +12,10 @@ DEPARTMENT = "Corporate"
 CONFIG = DEPARTMENT_CONFIG[DEPARTMENT]
 EXEC_DEPARTMENTS = CONFIG.get("exec_departments", [])
 
-# Every real department except Corporate can receive a Corpus Fund transfer.
 VALID_TRANSFER_TARGETS = [d for d in DEPARTMENT_CONFIG.keys() if d != "Corporate"]
 
-CORPUS_FUND_TYPE = "Corpus Fund"       # entry_type of the row in the TARGET department
-CORPUS_FUND_CATEGORY = "Corpus Fund"   # category of the Corporate Expenses row
+CORPUS_FUND_TYPE = "Corpus Fund"
+CORPUS_FUND_CATEGORY = "Corpus Fund"
 
 corporate_bp = Blueprint("corporate", __name__, url_prefix="/api/corporate")
 
@@ -51,7 +50,6 @@ def _to_float_or_none(value):
 
 
 def _clean_str(value):
-    """Trim a value and return None if the result is empty."""
     if value is None:
         return None
     s = str(value).strip()
@@ -59,12 +57,6 @@ def _clean_str(value):
 
 
 def _norm_exec_dept(value):
-    """
-    Normalize exec_department input:
-      - strips whitespace
-      - returns None for "" / null / whitespace-only
-      - raises ValueError for non-string garbage
-    """
     if value is None:
         return None
     if not isinstance(value, str):
@@ -73,7 +65,6 @@ def _norm_exec_dept(value):
 
 
 def _is_corporate_corpus_expense(entry):
-    """Corporate-side row: Expenses -> Corpus Fund."""
     return (
         entry.department == DEPARTMENT
         and entry.entry_type == "Expenses"
@@ -82,7 +73,6 @@ def _is_corporate_corpus_expense(entry):
 
 
 def _linked_dept_rows(corporate_entry):
-    """Department-side Corpus Fund rows created from this Corporate expense."""
     return FinanceEntry.query.filter_by(
         linked_entry_id=corporate_entry.id,
         entry_type=CORPUS_FUND_TYPE,
@@ -128,7 +118,6 @@ def create_entry():
         category_in = (data.get("category") or "").strip()
         target_dept = (data.get("exec_department") or data.get("department") or "").strip()
 
-        # ========== EXPENSES -> CORPUS FUND (Corporate expense + dept Corpus Fund) ==========
         is_corpus_fund_request = (
             entry_type_in == CORPUS_FUND_TYPE
             or (entry_type_in == "Expenses" and category_in == CORPUS_FUND_CATEGORY)
@@ -136,11 +125,9 @@ def create_entry():
         if is_corpus_fund_request:
             return _create_corpus_fund_entry(data)
 
-        # ========== CAPITAL ENTRY (Corporate's own Capital) ==========
         if entry_type_in == "Capital":
             return _create_capital_entry(data)
 
-        # ========== MULTI SALARY ENTRIES ==========
         if "entries" in data and isinstance(data["entries"], list):
             salary_entries = data["entries"]
             if not salary_entries:
@@ -176,7 +163,6 @@ def create_entry():
                     "entries": [e.to_dict() for e in created]
                 }), 201
 
-        # ========== SINGLE INCOME/EXPENSE ENTRY (Corporate's own) ==========
         errors = []
         entry_type = entry_type_in
         category = category_in
@@ -229,7 +215,7 @@ def create_entry():
             amount=amount,
             remarks=remarks,
             entry_date=entry_date,
-            created_by_id=get_jwt_identity(),
+            created_by_id=int(get_jwt_identity()),       # ✅ int cast
             exec_department=exec_department,
             employee_name=employee_name,
             salary_amount=salary_amount,
@@ -248,7 +234,6 @@ def create_entry():
 
 
 def _create_corpus_fund_entry(data):
-    """Expenses -> Corpus Fund, entered from the Corporate dashboard."""
     if isinstance(data.get("entries"), list):
         return _create_corpus_fund_batch(data)
 
@@ -283,7 +268,7 @@ def _create_corpus_fund_entry(data):
     if errors:
         return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
-    user_id = get_jwt_identity()
+    user_id = int(get_jwt_identity())                    # ✅ int cast
 
     try:
         corporate_row = FinanceEntry(
@@ -337,7 +322,6 @@ def _create_corpus_fund_entry(data):
 
 
 def _create_corpus_fund_batch(data):
-    """Split one Corpus Fund expense across several departments."""
     rows = data.get("entries") or []
     if not rows:
         return jsonify({"message": "Add at least one department."}), 400
@@ -382,7 +366,7 @@ def _create_corpus_fund_batch(data):
     if errors:
         return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
-    user_id = get_jwt_identity()
+    user_id = int(get_jwt_identity())                    # ✅ int cast
     created = []
     try:
         for dept, amount, purpose, remarks in clean:
@@ -471,7 +455,7 @@ def _create_capital_entry(data):
         remarks=remarks,
         purpose=purpose,
         entry_date=entry_date,
-        created_by_id=get_jwt_identity(),
+        created_by_id=int(get_jwt_identity()),           # ✅ int cast
     )
     db.session.add(entry)
     db.session.commit()
@@ -509,13 +493,12 @@ def _create_single_salary_entry(emp_data):
         department="Corporate",
         entry_type="Expenses",
         category=SALARY_CATEGORY,
-        # ✅ FIX: was hard-coded to None; now persists the "Generated By" value
         generated_by=_clean_str(emp_data.get("generated_by")),
         client_name=None,
         amount=total,
         remarks=emp_data.get("remarks", ""),
         entry_date=_parse_date(emp_data.get("entry_date"), default=date.today()),
-        created_by_id=get_jwt_identity(),
+        created_by_id=int(get_jwt_identity()),           # ✅ int cast
         exec_department=_clean_str(emp_data.get("exec_department")),
         employee_name=_clean_str(emp_data.get("employee_name")),
         salary_amount=salary_amount,
@@ -572,7 +555,6 @@ def update_entry(entry_id):
     data = request.get_json(silent=True) or {}
     print(f"📝 Updating entry {entry_id} with data:", data)
 
-    # ---- Capital ----
     if entry.entry_type == "Capital":
         if "client_name" in data:
             entry.client_name = _clean_str(data["client_name"])
@@ -599,7 +581,6 @@ def update_entry(entry_id):
         db.session.commit()
         return jsonify({"message": "Capital entry updated.", "entry": entry.to_dict()}), 200
 
-    # ---- Expenses -> Corpus Fund (Corporate row + linked department row) ----
     if _is_corporate_corpus_expense(entry):
         linked_rows = _linked_dept_rows(entry)
 
@@ -656,7 +637,6 @@ def update_entry(entry_id):
             "department_entries": [r.to_dict() for r in linked_rows],
         }), 200
 
-    # ---- Legacy Corpus Fund type stored under Corporate (if any) ----
     if entry.entry_type == CORPUS_FUND_TYPE:
         if "amount" in data:
             try:
@@ -676,7 +656,6 @@ def update_entry(entry_id):
         db.session.commit()
         return jsonify({"message": "Corpus Fund entry updated.", "entry": entry.to_dict()}), 200
 
-    # ---- Generic Income / Expenses ----
     if data.get("category") == CORPUS_FUND_CATEGORY or data.get("entry_type") == CORPUS_FUND_TYPE:
         return jsonify({
             "message": "Cannot convert an entry to Corpus Fund. Create a new Corpus Fund expense instead."
