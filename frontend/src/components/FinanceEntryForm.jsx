@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { X, Plus, Trash2, FileText } from "lucide-react";
 import toast from "react-hot-toast";
 import api from "../api/axios.js";
+import { ACCOUNT_MANAGERS } from "../constants/accountManagers.js";
 
 const today = () => {
   const date = new Date();
@@ -104,6 +105,9 @@ const PAYMENT_TYPES = ["UPI", "Cash", "Card", "Cheque", "NEFT", "Bank", "Others"
 
 const EVERGLADES_PAYMENT_TYPES = ["UPI", "Cash", "UPI+Cash", "Bank", "NEFT"];
 
+// Departments (lower-case, no spaces) that use the patient / referral entry layout
+const LAB_FORM_DEPTS = ["caredx", "pcm", "everglades", "it", "itsales"];
+
 const STANDARD_CATEGORY_FIELDS = {
   "Salary & Payrolls": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
   // ✅ Referrals now uses the normal employee_name field with the label "Employee Name".
@@ -145,6 +149,10 @@ export default function FinanceEntryForm({
     payment_type: "",
     remarks: "",
     entry_date: today(),
+    test_name: "",
+    referral_by: "",
+    referral_amount: "",
+    referral_payment_type: "",
     exec_department: "",
     employee_name: "",
     salary_amount: "",
@@ -192,9 +200,6 @@ export default function FinanceEntryForm({
   const isLedger = (isMedTech || isEverglades) && form.category === ledgerCategoryName;
   const isSalaryCategory = form.category === salaryCategoryName;
 
-  const isEvergladesSimple =
-    isEverglades && !isCapital && !isLedger && !isSalaryCategory;
-
   const paymentTypes = isEverglades ? EVERGLADES_PAYMENT_TYPES : PAYMENT_TYPES;
 
   const requireItemsForCategory = isMedTech && ITEM_CATEGORIES.includes(form.category);
@@ -202,13 +207,22 @@ export default function FinanceEntryForm({
   const isCorpusFundRestricted =
     form.category === CORPUS_FUND && !isCorporate;
 
+  // Capital, Corpus Fund, Ledger and Salary keep their own layouts
+  const isLabForm =
+    LAB_FORM_DEPTS.includes(apiBase) &&
+    !isCapital &&
+    !isCorpusFundType &&
+    !isCorpusFundRestricted &&
+    !isLedger &&
+    !isSalaryCategory;
+
   const showInvoiceField =
     !isCapital &&
     !isCorpusFundType &&
     !isCorpusFundRestricted &&
     !isLedger &&
     !isSalaryCategory &&
-    !isEvergladesSimple;
+    !(isLabForm && isEverglades);
 
   const isEditingSalaryEntry =
     isSalaryCategory && !!(editingEntry && editingEntry.id !== undefined && editingEntry.id !== null);
@@ -229,15 +243,15 @@ export default function FinanceEntryForm({
     !isCorpusFundRestricted &&
     !isLedger &&
     !isSalaryCategory &&
-    !isEvergladesSimple &&
+    !isLabForm &&
     categoryFieldConfig;
 
   const showGstTaxField =
-    !isEvergladesSimple &&
+    !isLabForm &&
     !!options?.show_gst_tax &&
     (requireItemsForCategory || !showCategoryFields);
   const showTaxInvoiceField =
-    !isEvergladesSimple &&
+    !isLabForm &&
     !!options?.show_tax_invoice_number &&
     (requireItemsForCategory || !showCategoryFields);
 
@@ -415,6 +429,10 @@ export default function FinanceEntryForm({
         vehicle_type: entry.vehicle_type || "",
         team: entry.team || "",
         purpose: entry.purpose || "",
+        test_name: entry.test_name || "",
+        referral_by: entry.referral_by || "",
+        referral_amount: entry.referral_amount != null ? String(entry.referral_amount) : "",
+        referral_payment_type: entry.referral_payment_type || "",
       });
       setOtherCategory("");
 
@@ -803,10 +821,11 @@ export default function FinanceEntryForm({
 
   const renderApartmentField = () => {
     const selectedValue = apartmentId ? String(apartmentId) : "";
+    const accountLabel = isLabForm ? "Account Name" : "Select Organization name";
     if (apartmentsLoading) {
       return (
         <div className="form-group">
-          <label className="form-label">Select Organization name <Star /></label>
+          <label className="form-label">{accountLabel} <Star /></label>
           <select className="form-control" disabled>
             <option>Loading organization data...</option>
           </select>
@@ -817,7 +836,7 @@ export default function FinanceEntryForm({
 
     return (
       <div className="form-group">
-        <label className="form-label">Select Organization name <Star /></label>
+        <label className="form-label">{accountLabel} <Star /></label>
         <select
           value={selectedValue}
           onChange={(e) => {
@@ -827,7 +846,9 @@ export default function FinanceEntryForm({
           className="form-control"
           required
         >
-          <option value="">Select a saved organization</option>
+          <option value="">
+            {isLabForm ? "Select apartment / clinic / hospital / community" : "Select a saved organization"}
+          </option>
           {isMissingFromList && (
              <option value={selectedValue}>
                Organization ID: {selectedValue} (Not in list)
@@ -844,7 +865,7 @@ export default function FinanceEntryForm({
               </option>
             );
           })}
-          <option value="Others">Others</option>
+          <option value="Others">{isLabForm ? "Others / Individual" : "Others"}</option>
         </select>
         {apartmentId === "Others" && (
           <input type="text" value={manualApartmentName}
@@ -997,37 +1018,104 @@ export default function FinanceEntryForm({
     } finally { setSaving(false); }
   };
 
-  const submitEvergladesEntry = async () => {
-    if (!form.client_name.trim()) { toast.error("Client name is required."); return; }
+  const selectedApartment = apartments.find((a) => String(a.id) === String(apartmentId));
+  const cityValue = selectedApartment?.city || form.patient_place || "";
+
+  const submitLabEntry = async () => {
+    const isIncome = form.entry_type === "Income";
+    const patient = (form.patient_name || "").trim();
+    const test = (form.test_name || "").trim();
+    const manager = (form.employee_name || "").trim();
+    const referral = (form.referral_by || "").trim();
+    const commission = Number(form.referral_amount) || 0;
+    const comments = (form.remarks || "").trim();
     const amount = Number(form.amount);
-    if (!Number.isFinite(amount) || amount <= 0) { toast.error("Enter a valid amount."); return; }
-    if (!form.entry_date) { toast.error("Select the entry date."); return; }
-    if (!form.payment_type) { toast.error("Select a payment type."); return; }
-    if (!form.remarks.trim()) { toast.error("Remarks are required."); return; }
+    const needsTravelType = form.category === "Travel & Hospitality";
+
+    if (isIncome && !patient) { toast.error("Please enter the patient name."); return; }
+    if (isIncome && !test) { toast.error("Please enter the test name."); return; }
+    if (!Number.isFinite(amount) || amount <= 0) { toast.error("Please enter a valid total paid."); return; }
+    if (!form.payment_type) { toast.error("Please select a payment type."); return; }
+    if (form.payment_type === "Others" && !customPaymentType.trim()) {
+      toast.error("Please enter the custom payment type."); return;
+    }
+    if (!cityValue.trim()) { toast.error("Please enter the city / town."); return; }
+    if (!manager) { toast.error("Please select the account manager."); return; }
+    if (isIncome && !referral) { toast.error("Please enter the referral name."); return; }
+    if (isIncome && String(form.referral_amount).trim() === "") {
+      toast.error("Please enter the referral commission (0 if none)."); return;
+    }
+    if (commission < 0) { toast.error("Referral commission cannot be negative."); return; }
+    if (commission > 0 && !form.referral_payment_type) {
+      toast.error("Please select the referral payment type."); return;
+    }
+    if (needsTravelType && !(form.vehicle_type || "").trim()) {
+      toast.error("Please enter the travel type."); return;
+    }
+    if (options.show_generated_by && !(form.generated_by || "").trim()) {
+      toast.error("Please enter Generated By."); return;
+    }
+    if (options.show_revenue_type && !form.revenue_type) {
+      toast.error("Please select the revenue type."); return;
+    }
+    if (options.show_gst_number && !(form.gst_number || "").trim()) {
+      toast.error("Please enter the GST Number."); return;
+    }
+    if (!comments) { toast.error("Please enter the comments."); return; }
+    if (showInvoiceField && attachmentMissing()) { toast.error("Please upload the file."); return; }
+
+    const accountName =
+      apartmentId === "Others"
+        ? manualApartmentName.trim()
+        : selectedApartment?.organization_name || "";
+
+    const data = {
+      entry_type: form.entry_type,
+      category: form.category,
+      entry_date: form.entry_date,
+      patient_name: patient,
+      patient_place: cityValue.trim(),
+      test_name: test,
+      // client_name and purpose are filled too, so existing views and server checks still work
+      client_name: patient || accountName,
+      purpose: test || form.category,
+      amount,
+      payment_type: getFinalPaymentType(),
+      employee_name: manager,
+      referral_by: referral,
+      referral_amount: commission,
+      referral_payment_type: form.referral_payment_type || "",
+      remarks: comments,
+    };
+    if (needsTravelType) data.vehicle_type = form.vehicle_type.trim();
+    if (form.exec_department) data.exec_department = form.exec_department;
+    if (options.show_generated_by) data.generated_by = form.generated_by.trim();
+    if (options.show_revenue_type) data.revenue_type = form.revenue_type;
+    if (options.show_gst_number) data.gst_number = form.gst_number.trim();
+
+    const apt = apartmentPayload();
 
     setSaving(true);
     try {
-      const fd = new FormData();
-      fd.append("entry_type", form.entry_type);
-      fd.append("category", form.category);
-      fd.append("client_name", form.client_name.trim());
-      fd.append("employee_name", form.employee_name.trim()); 
-      fd.append("amount", String(amount));
-      fd.append("entry_date", form.entry_date);
-      fd.append("payment_type", form.payment_type);
-      fd.append("remarks", form.remarks.trim());
+      let body = { ...data, ...apt };
+      let config = {};
+      if (isEverglades || options.show_invoice || invoiceFile || removeInvoice) {
+        const fd = new FormData();
+        Object.entries(body).forEach(([key, value]) => {
+          if (value !== null && value !== undefined) fd.append(key, String(value));
+        });
+        if (invoiceFile) fd.append("invoice", invoiceFile);
+        if (removeInvoice && isEditingExisting) fd.append("remove_invoice", "true");
+        body = fd;
+        config = { headers: { "Content-Type": "multipart/form-data" } };
+      }
 
-      const apt = apartmentPayload();
-      if (apt.apartment_id != null) fd.append("apartment_id", String(apt.apartment_id));
-      if (apt.manual_apartment_name) fd.append("manual_apartment_name", apt.manual_apartment_name);
-
-      const config = { headers: { "Content-Type": "multipart/form-data" } };
       const url = `/${apiBase}/entries`;
       if (isEditingExisting) {
-        await api.put(`${url}/${editingEntry.id}`, fd, config);
+        await api.put(`${url}/${editingEntry.id}`, body, config);
         toast.success("Entry updated successfully.");
       } else {
-        await api.post(url, fd, config);
+        await api.post(url, body, config);
         toast.success("Entry added successfully.");
       }
       if (typeof onSaved === "function") await onSaved();
@@ -1064,7 +1152,7 @@ export default function FinanceEntryForm({
     if (!form.entry_date) { toast.error("Please select the entry date."); return; }
     if (!form.category) { toast.error("Please select a category."); return; }
 
-    if (isEvergladesSimple) return submitEvergladesEntry();
+    if (isLabForm) return submitLabEntry();
 
     if (isLedger) {
       if (!ledgerCustomer.trim()) { toast.error("Customer name is required."); return; }
@@ -1628,40 +1716,137 @@ const submitSingleEntry = async (cleanItems) => {
     );
   };
 
-  const renderEvergladesFields = () => (
-    <>
-      <div className="form-row">
-        <div className="form-group">
-          <label className="form-label">Client Name <Star /></label>
-          <input name="client_name" value={form.client_name || ""} onChange={handleChange}
-                 placeholder="Enter the client name" className="form-control" required />
-        </div>
-         <div className="form-group">
-        <label className="form-label">Employee Name</label>
-        <input name="employee_name" value={form.employee_name || ""} onChange={handleChange}
-               placeholder="Enter employee name" className="form-control" />
-        </div>
-        <div className="form-group">
-          <label className="form-label">Amount (₹) <Star /></label>
-          <input type="number" step="0.01" min="0" name="amount" value={form.amount}
-                 onChange={handleChange} placeholder="0.00" className="form-control" required />
-        </div>
-      </div>
-      <div className="form-row">
+  const renderLabFields = () => {
+    const isIncome = form.entry_type === "Income";
+    const req = isIncome ? <Star /> : "(optional)";
+    const commission = Number(form.referral_amount) || 0;
+    const cityFromAccount = !!selectedApartment?.city;
+    const managerOptions =
+      form.employee_name && !ACCOUNT_MANAGERS.includes(form.employee_name)
+        ? [...ACCOUNT_MANAGERS, form.employee_name]
+        : ACCOUNT_MANAGERS;
+
+    return (
+      <>
         <div className="form-group">
           <label className="form-label">Date <Star /></label>
           <input type="date" name="entry_date" value={form.entry_date}
                  onChange={handleChange} className="form-control" required />
         </div>
-        {renderPaymentTypeField(true)}
-      </div>
-      <div className="form-group">
-        <label className="form-label">Remarks <Star /></label>
-        <textarea name="remarks" value={form.remarks || ""} onChange={handleChange} rows={3}
-                  placeholder="Remarks (required)" className="form-control" required />
-      </div>
-    </>
-  );
+
+        <div className="form-row">
+          <div className="form-group">
+            <label className="form-label">Patient Name {req}</label>
+            <input name="patient_name" value={form.patient_name || ""} onChange={handleChange}
+                   placeholder="First and last name, or initial" className="form-control"
+                   required={isIncome} />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Test {req}</label>
+            <input name="test_name" value={form.test_name || ""} onChange={handleChange}
+                   placeholder="e.g. HLA Typing" className="form-control" required={isIncome} />
+          </div>
+        </div>
+
+        <div className="form-row">
+          <div className="form-group">
+            <label className="form-label">Total Paid (₹) <Star /></label>
+            <input type="number" step="0.01" min="0" name="amount" value={form.amount}
+                   onChange={handleChange} placeholder="0.00" className="form-control" required />
+          </div>
+          {renderPaymentTypeField(true)}
+        </div>
+
+        {renderApartmentField()}
+
+        <div className="form-row">
+          <div className="form-group">
+            <label className="form-label">City / Town <Star /></label>
+            <input name="patient_place" value={cityValue} onChange={handleChange}
+                   readOnly={cityFromAccount} placeholder="e.g. Guntur"
+                   className="form-control" required />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Account Manager <Star /></label>
+            <select name="employee_name" value={form.employee_name || ""}
+                    onChange={handleChange} className="form-control" required>
+              <option value="">Select account manager</option>
+              {managerOptions.map((name) => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="form-row">
+          <div className="form-group">
+            <label className="form-label">Referral Name {req}</label>
+            <input name="referral_by" value={form.referral_by || ""} onChange={handleChange}
+                   placeholder="Name of referrer" className="form-control" required={isIncome} />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Referral Commission (₹) {req}</label>
+            <input type="number" step="0.01" min="0" name="referral_amount"
+                   value={form.referral_amount || ""} onChange={handleChange}
+                   placeholder="0.00" className="form-control" required={isIncome} />
+          </div>
+        </div>
+
+        <div className="form-group">
+          <label className="form-label">
+            Referral Payment Type {commission > 0 ? <Star /> : "(if commission is paid)"}
+          </label>
+          <select name="referral_payment_type" value={form.referral_payment_type || ""}
+                  onChange={handleChange} className="form-control" required={commission > 0}>
+            <option value="">Select payment type</option>
+            {paymentTypes.filter((pt) => pt !== "Others").map((pt) => (
+              <option key={pt} value={pt}>{pt}</option>
+            ))}
+          </select>
+        </div>
+
+        {form.category === "Travel & Hospitality" && (
+          <div className="form-group">
+            <label className="form-label">Travel Type <Star /></label>
+            <input name="vehicle_type" value={form.vehicle_type || ""} onChange={handleChange}
+                   placeholder="e.g. Car, Bike, Cab" className="form-control" required />
+          </div>
+        )}
+
+        {options.show_generated_by && (
+          <div className="form-group">
+            <label className="form-label">Generated By <Star /></label>
+            <input name="generated_by" value={form.generated_by || ""} onChange={handleChange}
+                   className="form-control" required />
+          </div>
+        )}
+        {options.show_revenue_type && (
+          <div className="form-group">
+            <label className="form-label">Revenue Type <Star /></label>
+            <select name="revenue_type" value={form.revenue_type}
+                    onChange={handleChange} className="form-control" required>
+              {revenueTypes.map((rt) => (<option key={rt} value={rt}>{rt}</option>))}
+            </select>
+          </div>
+        )}
+        {options.show_gst_number && (
+          <div className="form-group">
+            <label className="form-label">GST Number <Star /></label>
+            <input name="gst_number" value={form.gst_number || ""} onChange={handleChange}
+                   placeholder="e.g. 22AAAAA0000A1Z5" className="form-control" required />
+          </div>
+        )}
+
+        <div className="form-group">
+          <label className="form-label">Comments <Star /></label>
+          <textarea name="remarks" value={form.remarks || ""} onChange={handleChange} rows={3}
+                    placeholder="Comments (required)" className="form-control" required />
+        </div>
+
+        {renderInvoiceField()}
+      </>
+    );
+  };
 
   const renderStandardFields = () => (
     <>
@@ -2113,7 +2298,7 @@ const renderCategoryFields = () => {
             )}
           </div>
 
-          {renderApartmentField()}
+          {!isLabForm && renderApartmentField()}
 
           {isCorpusFundRestricted && (
             <div className="alert alert-info"
@@ -2235,7 +2420,7 @@ const renderCategoryFields = () => {
            !requireItemsForCategory &&
            !isLedger &&
            !isSalaryCategory &&
-           !isEvergladesSimple && (
+           !isLabForm && (
             <div className="form-row">
               <div className="form-group">
                 <label className="form-label">Amount (₹) <Star /></label>
@@ -2258,7 +2443,7 @@ const renderCategoryFields = () => {
            options.show_gst_tax &&
            !isLedger &&
            !isSalaryCategory &&
-           !isEvergladesSimple && (
+           !isLabForm && (
             <p className="text-muted" style={{ textAlign: "right", fontSize: 13, marginTop: -8 }}>
               GST Tax ({gstTaxPercentValue || 0}%): {formatCurrency(gstTaxAmount)}
               {" · "}
@@ -2370,8 +2555,8 @@ const renderCategoryFields = () => {
            !isCorpusFundRestricted &&
            !isSalaryCategory &&
            !isLedger && (
-            isEvergladesSimple
-              ? renderEvergladesFields()
+            isLabForm
+              ? renderLabFields()
               : showCategoryFields ? renderCategoryFields() : renderStandardFields()
           )}
 

@@ -13,7 +13,7 @@ const today = () => {
 };
 
 // Internal Primaria employees only. Add new joiners here.
-const ACCOUNT_MANAGERS = ["Chandu", "Kishore", "Kumar", "Mani", "Valli"];
+const ACCOUNT_MANAGERS = ["Chandu", "Kishore", "Kumar", "Mani", "Vali","Primaria"];
 
 const NUMERIC_FIELDS = [
   "total_amount_paid",

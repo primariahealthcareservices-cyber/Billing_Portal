@@ -1,9 +1,14 @@
 // frontend/src/components/FinanceTable.jsx
 import React from "react";
 import { Eye, Pencil, Trash2 } from "lucide-react";
+import RemarkCell, { remarkCellStyle } from "./RemarkCell.jsx";
 
 const SALARY_CAT = "Salary & Payrolls";
 const REFERRAL_CAT = "Referrals & Deposits";
+
+// Fixed column sets per department
+const LAB_LAYOUT_DEPTS = ["Caredx", "Everglades", "PCM"];
+const FULL_LAYOUT_DEPTS = ["MedTech", "IT", "IT Sales"];
 
 const formatCurrency = (value) => {
   const n = Number(value || 0);
@@ -84,7 +89,10 @@ export default function FinanceTable({
     return <div className="card empty-state">No entries found.</div>;
   }
 
-  const hasSalary = entries.some(isSalaryEntry);
+  const isLabLayout = LAB_LAYOUT_DEPTS.includes(currentDepartment);
+  const isFullLayout = FULL_LAYOUT_DEPTS.includes(currentDepartment);
+  const hasSalary = isFullLayout || entries.some(isSalaryEntry);
+  const showClient = isFullLayout || showClientName;
 
   // -----------------------------------------------------------------------
   // Header
@@ -95,6 +103,25 @@ export default function FinanceTable({
     administrationView || currentDepartment === "Adminstrationfunctionalunit";
 
   const renderHeader = () => {
+    if (isLabLayout) {
+      return (
+        <tr>
+          <th>Date</th>
+          <th>Patient Name</th>
+          <th>Test</th>
+          <th className="text-right">Total Paid</th>
+          <th>Payment Type</th>
+          <th>Account Name</th>
+          <th>Account Manager</th>
+          <th>Referral Name</th>
+          <th className="text-right">Referral Commission</th>
+          <th>Referral Payment Type</th>
+          <th style={{ minWidth: remarkCellStyle.minWidth }}>Comments</th>
+          <th className="text-right">Actions</th>
+        </tr>
+      );
+    }
+
     if (isAdministrationView) {
       return (
         <tr>
@@ -123,7 +150,7 @@ export default function FinanceTable({
           <th>Exec Dept</th>
           <th className="text-right">Salary</th>
           <th className="text-right">Allowance</th>
-          {showClientName && <th>Client Name</th>}
+          {showClient && <th>Client Name</th>}
           <th>Comments</th>
           <th className="text-right">Actions</th>
         </tr>
@@ -197,6 +224,33 @@ export default function FinanceTable({
       </td>
     );
 
+    if (isLabLayout) {
+      return (
+        <tr key={`${entry.id ?? "row"}-${idx}`}>
+          <td style={{ whiteSpace: "nowrap" }}>{dateVal}</td>
+          <td>{entry.patient_name || entry.client_name || entry.customer_name || "—"}</td>
+          <td>{entry.test_name || "—"}</td>
+          <td className="text-right" style={{ fontWeight: 600 }}>
+            {formatCurrency(entry.amount ?? entry.total_amount_paid ?? entry.total_amount)}
+          </td>
+          <td>{renderPaymentBadge(entry.payment_type)}</td>
+          <td>
+            {entry.apartment_name || entry.manual_apartment_name || entry.organization_name || "—"}
+          </td>
+          <td>{entry.employee_name || "—"}</td>
+          <td>{entry.referral_by || "—"}</td>
+          <td className="text-right">
+            {entry.referral_amount != null ? formatCurrency(entry.referral_amount) : "—"}
+          </td>
+          <td>{renderPaymentBadge(entry.referral_payment_type)}</td>
+          <td style={remarkCellStyle}>
+            <RemarkCell text={entry.remarks || entry.expense_details || ""} />
+          </td>
+          {actionsCell}
+        </tr>
+      );
+    }
+
     if (hasSalary && !isAdministrationView) {
       return (
         <tr key={entry.id ?? `row-${idx}`}>
@@ -215,7 +269,7 @@ export default function FinanceTable({
           <td className="text-right">
             {salary && allowanceAmt != null ? formatCurrency(allowanceAmt) : "—"}
           </td>
-          {showClientName && <td>{clientVal}</td>}
+          {showClient && <td>{clientVal}</td>}
           <td
             style={{
               maxWidth: 260,

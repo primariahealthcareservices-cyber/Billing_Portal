@@ -1389,43 +1389,19 @@ export default function SuperAdminDashboard() {
                           {selectedCategory ? `No data found in category "${selectedCategory}".` : "No data found for this filter."}
                         </div>
                       ) : (
-                        <div className="card table-wrap">
-                          <table className="data-table">
-                            <thead>
-                              <tr>
-                                <th>Date</th><th>Category</th><th>Account Manager</th>
-                                <th className="text-right">Amount</th><th>Payment Type</th>
-                                <th style={{ minWidth: remarkCellStyle.minWidth }}>Comments</th>
-                                <th className="text-right">Actions</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {expenseRows.map((e, i) => {
-                                const corpus = isCorpusEntry(e);
-                                const salary = isSalaryEntry(e);
-                                const categoryLabel = corpus ? CORPUS_FUND_LABEL : salary ? SALARY_LABEL : e.category;
-                                return (
-                                  <tr key={`${corpus ? "c" : salary ? "s" : "e"}-${e.id ?? e._key ?? i}-${i}`}>
-                                    <td style={{ whiteSpace: "nowrap" }}>{e.expense_date || e.entry_date}</td>
-                                    <td>{categoryLabel}</td>
-                                    <td>{e.employee_name || "—"}</td>
-                                    <td className="text-right" style={{ fontWeight: 600 }}>{formatCurrency(entryAmount(e))}</td>
-                                    <td>{renderPaymentBadge(e.payment_type)}</td>
-                                    <td style={remarkCellStyle}><RemarkCell text={e.remarks || ""} /></td>
-                                    <td className="text-right">
-                                      <button type="button" className="btn-icon"
-                                        onClick={() => setViewEntry({ type: corpus || salary ? "finance" : "expense", data: e })}
-                                        title="View">
-                                        <Eye size={15} />
-                                      </button>
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
+                        <>
+                          <FinanceTable
+                            entries={expenseRows}
+                            currentDepartment="Caredx"
+                            onView={(e) =>
+                              setViewEntry({
+                                type: isCorpusEntry(e) || isSalaryEntry(e) ? "finance" : "expense",
+                                data: e,
+                              })
+                            }
+                          />
                           {renderPagination()}
-                        </div>
+                        </>
                       )}
                     </div>
                   );
