@@ -13,7 +13,7 @@ const ORG_TYPES = [
 const DEPT_TYPES = ["Care Dx", "MedTech", "PCM", "Pharmacy", "IT Services"];
 const EMPLOYEES = [
   "Kishore", "Kumar", "Manideep", "Injumam khan", "Subba lakshmi",
-  "Jnanesh", "Afreed", "Gayathri", "Harsha", "Chandu", "Nagur valli",
+  "Jnanesh", "Afreed", "Gayathri", "Harsha", "Chandu", "Nagur vali",
   "Mahesh", "Aryan bunny",
 ];
 
