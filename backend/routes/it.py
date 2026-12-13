@@ -1,10 +1,10 @@
 # backend/routes/it.py
+import json
 from datetime import datetime, date
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import get_jwt_identity
 from sqlalchemy import or_
 
-# ✅ FIX: Import OrganizationAssignment
 from models import db, FinanceEntry, ENTRY_TYPES, DEPARTMENT_CONFIG, SALARY_CATEGORY, OrganizationAssignment
 from utils import role_required
 from file_utils import save_invoice_file, delete_invoice_file
@@ -38,6 +38,14 @@ def _read_request_data():
         return request.get_json(silent=True) or {}
     return request.form
 
+def _extract_extra_data(data):
+    raw = data.get("extra_data")
+    if not raw: return None
+    try:
+        return json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        return None
+
 def _salary_query():
     return FinanceEntry.query.filter(
         FinanceEntry.department == "Corporate",
@@ -61,145 +69,6 @@ def options():
         "is_salary_category": SALARY_CATEGORY,
         "capital_categories": list(CAPITAL_CATEGORIES),
     }), 200
-
-@it_bp.route("/entries", methods=["POST"])
-@role_required("IT")
-def create_entry():
-    data = _read_request_data()
-    entry_type = data.get("entry_type")
-
-    if entry_type == "Capital":
-        errors = []
-        capital_category = (data.get("capital_category") or data.get("fund_category") or data.get("category") or "").strip()
-        client_name = (data.get("client_name") or "").strip()
-        purpose = (data.get("purpose") or "").strip()
-        remarks = (data.get("remarks") or "").strip()
-        entry_date = _parse_date(data.get("entry_date"), default=date.today())
-        amount_raw = data.get("amount")
-
-        if capital_category not in CAPITAL_CATEGORIES:
-            errors.append("capital_category must be one of: " + ", ".join(CAPITAL_CATEGORIES) + ".")
-        if not client_name: errors.append("Name is required.")
-        if not purpose: errors.append("Purpose is required.")
-        
-        try:
-            amount = float(amount_raw)
-            if amount <= 0: errors.append("Amount must be greater than 0.")
-        except (TypeError, ValueError):
-            errors.append("Amount must be a valid number.")
-
-        # --- APARTMENT VALIDATION (Capital) ---
-        apartment_id_raw = data.get("apartment_id")
-        manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
-        apartment_id = None
-        
-        if apartment_id_raw not in (None, "", "Others", "null", "None"):
-            try:
-                apartment_id = int(apartment_id_raw)
-                # ✅ FIX: Use OrganizationAssignment and remove user_id restriction
-                apt_assignment = OrganizationAssignment.query.filter_by(id=apartment_id).first()
-                if not apt_assignment:
-                    errors.append("Selected organization not found.")
-            except (TypeError, ValueError):
-                errors.append("Invalid apartment selected.")
-        else:
-            if not manual_apartment_name:
-                errors.append("Apartment / Location Name is required when 'Others' is selected.")
-
-        if errors:
-            return jsonify({"message": "Validation failed.", "errors": errors}), 400
-
-        entry = FinanceEntry(
-            department=DEPARTMENT, entry_type="Capital", category=capital_category,
-            sub_category="Capital", fund_category=capital_category, client_name=client_name,
-            amount=amount, purpose=purpose, remarks=remarks, entry_date=entry_date,
-            created_by_id=get_jwt_identity(), apartment_id=apartment_id,
-            manual_apartment_name=manual_apartment_name,
-        )
-        db.session.add(entry)
-        db.session.commit()
-        return jsonify({"message": "Capital entry created.", "entry": entry.to_dict()}), 201
-
-    category = data.get("category")
-    generated_by = (data.get("generated_by") or "").strip()
-    revenue_type = data.get("revenue_type")
-    client_name = (data.get("client_name") or "").strip() or None
-    amount = data.get("amount")
-    remarks = (data.get("remarks") or "").strip()
-    entry_date = _parse_date(data.get("entry_date"), default=date.today())
-
-    employee_name = (data.get("employee_name") or "").strip() or None
-    purpose = (data.get("purpose") or "").strip() or None
-    vehicle_type = (data.get("vehicle_type") or "").strip() or None
-
-    errors = []
-
-    if category == SALARY_CATEGORY:
-        errors.append("Salaries must be entered by Corporate Management only.")
-    if entry_type not in ENTRY_TYPES:
-        errors.append("entry_type must be Income, Expenses, or Capital.")
-
-    allowed_categories = CONFIG["categories"].get(entry_type, [])
-    if category not in allowed_categories:
-        errors.append(f"category must be one of: {', '.join(allowed_categories)}.")
-
-    if entry_type == "Income" and not generated_by:
-        errors.append("generated_by (employee name) is required for Income entries.")
-    if revenue_type not in CONFIG["revenue_types"]:
-        errors.append(f"revenue_type must be one of: {', '.join(CONFIG['revenue_types'])}.")
-
-    try:
-        amount = float(amount)
-        if amount <= 0: errors.append("amount must be greater than 0.")
-    except (TypeError, ValueError):
-        errors.append("amount must be a number.")
-
-    if entry_type == "Expenses" and category != SALARY_CATEGORY and not remarks:
-        errors.append("Remarks are required.")
-
-    invoice_path = invoice_original = invoice_mimetype = None
-    invoice_file = request.files.get("invoice")
-    if invoice_file and invoice_file.filename:
-        try:
-            invoice_path, invoice_original, invoice_mimetype = save_invoice_file(invoice_file, DEPARTMENT)
-        except ValueError as e:
-            errors.append(str(e))
-
-    # --- APARTMENT VALIDATION (General) ---
-    apartment_id_raw = data.get("apartment_id")
-    manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
-    apartment_id = None
-
-    if apartment_id_raw not in (None, "", "Others", "null", "None"):
-        try:
-            apartment_id = int(apartment_id_raw)
-            # ✅ FIX: Use OrganizationAssignment and remove user_id restriction
-            apt_assignment = OrganizationAssignment.query.filter_by(id=apartment_id).first()
-            if not apt_assignment:
-                errors.append("Selected apartment not found or not accessible.")
-        except (TypeError, ValueError):
-            errors.append("Invalid apartment selected.")
-    else:
-        if not manual_apartment_name:
-            errors.append("Apartment / Location Name is required when 'Others' is selected.")
-
-    if errors:
-        return jsonify({"message": "Validation failed.", "errors": errors}), 400
-
-    entry = FinanceEntry(
-        department=DEPARTMENT, entry_type=entry_type, category=category,
-        generated_by=generated_by, revenue_type=revenue_type, client_name=client_name,
-        amount=amount, remarks=remarks, entry_date=entry_date,
-        invoice_filename=invoice_path, invoice_original_name=invoice_original,
-        invoice_mimetype=invoice_mimetype, created_by_id=get_jwt_identity(),
-        employee_name=employee_name, purpose=purpose, vehicle_type=vehicle_type,
-        apartment_id=apartment_id, manual_apartment_name=manual_apartment_name,
-    )
-    db.session.add(entry)
-    db.session.commit()
-
-    return jsonify({"message": "Entry created.", "entry": entry.to_dict()}), 201
-
 
 @it_bp.route("/entries", methods=["GET"])
 @role_required("IT")
@@ -256,6 +125,142 @@ def list_entries():
     return jsonify({"entries": combined}), 200
 
 
+@it_bp.route("/entries", methods=["POST"])
+@role_required("IT")
+def create_entry():
+    data = _read_request_data()
+    entry_type = data.get("entry_type")
+
+    if entry_type == "Capital":
+        errors = []
+        capital_category = (data.get("capital_category") or data.get("fund_category") or data.get("category") or "").strip()
+        client_name = (data.get("client_name") or "").strip()
+        purpose = (data.get("purpose") or "").strip()
+        remarks = (data.get("remarks") or "").strip()
+        entry_date = _parse_date(data.get("entry_date"), default=date.today())
+        amount_raw = data.get("amount")
+
+        if capital_category not in CAPITAL_CATEGORIES:
+            errors.append("capital_category must be one of: " + ", ".join(CAPITAL_CATEGORIES) + ".")
+        if not client_name: errors.append("Name is required.")
+        if not purpose: errors.append("Purpose is required.")
+        
+        try:
+            amount = float(amount_raw)
+            if amount <= 0: errors.append("Amount must be greater than 0.")
+        except (TypeError, ValueError):
+            errors.append("Amount must be a valid number.")
+
+        apartment_id_raw = data.get("apartment_id")
+        manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
+        apartment_id = None
+        
+        if apartment_id_raw not in (None, "", "Others", "null", "None"):
+            try:
+                apartment_id = int(apartment_id_raw)
+                apt_assignment = OrganizationAssignment.query.filter_by(id=apartment_id).first()
+                if not apt_assignment:
+                    errors.append("Selected organization not found.")
+            except (TypeError, ValueError):
+                errors.append("Invalid apartment selected.")
+        else:
+            if not manual_apartment_name:
+                errors.append("Apartment / Location Name is required when 'Others' is selected.")
+
+        if errors:
+            return jsonify({"message": "Validation failed.", "errors": errors}), 400
+
+        entry = FinanceEntry(
+            department=DEPARTMENT, entry_type="Capital", category=capital_category,
+            sub_category="Capital", fund_category=capital_category, client_name=client_name,
+            amount=amount, purpose=purpose, remarks=remarks, entry_date=entry_date,
+            created_by_id=int(get_jwt_identity()), apartment_id=apartment_id,
+            manual_apartment_name=manual_apartment_name,
+        )
+        db.session.add(entry)
+        db.session.commit()
+        return jsonify({"message": "Capital entry created.", "entry": entry.to_dict()}), 201
+
+    category = data.get("category")
+    generated_by = (data.get("generated_by") or "").strip()
+    revenue_type = data.get("revenue_type")
+    client_name = (data.get("client_name") or "").strip() or None
+    amount = data.get("amount")
+    remarks = (data.get("remarks") or "").strip()
+    entry_date = _parse_date(data.get("entry_date"), default=date.today())
+
+    employee_name = (data.get("employee_name") or "").strip() or None
+    purpose = (data.get("purpose") or "").strip() or None
+    vehicle_type = (data.get("vehicle_type") or "").strip() or None
+
+    errors = []
+
+    if category == SALARY_CATEGORY:
+        errors.append("Salaries must be entered by Corporate Management only.")
+    if entry_type not in ENTRY_TYPES:
+        errors.append("entry_type must be Income, Expenses, or Capital.")
+
+    allowed_categories = CONFIG["categories"].get(entry_type, [])
+    if category not in allowed_categories:
+        errors.append(f"category must be one of: {', '.join(allowed_categories)}.")
+
+    if entry_type == "Income" and not generated_by:
+        errors.append("generated_by (employee name) is required for Income entries.")
+    if revenue_type not in CONFIG["revenue_types"]:
+        errors.append(f"revenue_type must be one of: {', '.join(CONFIG['revenue_types'])}.")
+
+    try:
+        amount = float(amount)
+        if amount <= 0: errors.append("amount must be greater than 0.")
+    except (TypeError, ValueError):
+        errors.append("amount must be a number.")
+
+    if entry_type == "Expenses" and category != SALARY_CATEGORY and not remarks:
+        errors.append("Remarks are required.")
+
+    invoice_path = invoice_original = invoice_mimetype = None
+    invoice_file = request.files.get("invoice")
+    if invoice_file and invoice_file.filename:
+        try:
+            invoice_path, invoice_original, invoice_mimetype = save_invoice_file(invoice_file, DEPARTMENT)
+        except ValueError as e:
+            errors.append(str(e))
+
+    apartment_id_raw = data.get("apartment_id")
+    manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
+    apartment_id = None
+
+    if apartment_id_raw not in (None, "", "Others", "null", "None"):
+        try:
+            apartment_id = int(apartment_id_raw)
+            apt_assignment = OrganizationAssignment.query.filter_by(id=apartment_id).first()
+            if not apt_assignment:
+                errors.append("Selected apartment not found or not accessible.")
+        except (TypeError, ValueError):
+            errors.append("Invalid apartment selected.")
+    else:
+        if not manual_apartment_name:
+            errors.append("Apartment / Location Name is required when 'Others' is selected.")
+
+    if errors:
+        return jsonify({"message": "Validation failed.", "errors": errors}), 400
+
+    entry = FinanceEntry(
+        department=DEPARTMENT, entry_type=entry_type, category=category,
+        generated_by=generated_by, revenue_type=revenue_type, client_name=client_name,
+        amount=amount, remarks=remarks, entry_date=entry_date,
+        invoice_filename=invoice_path, invoice_original_name=invoice_original,
+        invoice_mimetype=invoice_mimetype, created_by_id=int(get_jwt_identity()),
+        employee_name=employee_name, purpose=purpose, vehicle_type=vehicle_type,
+        apartment_id=apartment_id, manual_apartment_name=manual_apartment_name,
+        extra_data=_extract_extra_data(data), 
+    )
+    db.session.add(entry)
+    db.session.commit()
+
+    return jsonify({"message": "Entry created.", "entry": entry.to_dict()}), 201
+
+
 @it_bp.route("/entries/<int:entry_id>", methods=["PUT"])
 @role_required("IT")
 def update_entry(entry_id):
@@ -284,7 +289,6 @@ def update_entry(entry_id):
         except (TypeError, ValueError):
             errors.append("Amount must be a valid number.")
 
-        # --- APARTMENT VALIDATION (Capital Update) ---
         if "apartment_id" in data or "manual_apartment_name" in data:
             apartment_id_raw = data.get("apartment_id")
             manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
@@ -292,7 +296,6 @@ def update_entry(entry_id):
             if apartment_id_raw not in (None, "", "Others", "null", "None"):
                 try:
                     apartment_id = int(apartment_id_raw)
-                    # ✅ FIX: Use OrganizationAssignment and remove user_id restriction
                     apt_assignment = OrganizationAssignment.query.filter_by(id=apartment_id).first()
                     if not apt_assignment:
                         errors.append("Selected apartment not found.")
@@ -361,7 +364,6 @@ def update_entry(entry_id):
     if "purpose" in data: entry.purpose = (data["purpose"] or "").strip() or None
     if "vehicle_type" in data: entry.vehicle_type = (data["vehicle_type"] or "").strip() or None
 
-    # --- APARTMENT VALIDATION (General Update) ---
     if "apartment_id" in data or "manual_apartment_name" in data:
         apartment_id_raw = data.get("apartment_id")
         manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
@@ -369,7 +371,6 @@ def update_entry(entry_id):
         if apartment_id_raw not in (None, "", "Others", "null", "None"):
             try:
                 apartment_id = int(apartment_id_raw)
-                # ✅ FIX: Use OrganizationAssignment and remove user_id restriction
                 apt_assignment = OrganizationAssignment.query.filter_by(id=apartment_id).first()
                 if not apt_assignment:
                     errors.append("Selected apartment not found.")
@@ -401,6 +402,12 @@ def update_entry(entry_id):
         entry.invoice_filename = None
         entry.invoice_original_name = None
         entry.invoice_mimetype = None
+
+    new_extra = _extract_extra_data(data)
+    if new_extra:
+        existing = dict(entry.extra_data or {})
+        existing.update(new_extra)
+        entry.extra_data = existing
 
     if entry.entry_type == "Expenses" and entry.category != SALARY_CATEGORY and not entry.remarks:
         errors.append("Remarks are required.")

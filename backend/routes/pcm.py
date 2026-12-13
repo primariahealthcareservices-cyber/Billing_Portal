@@ -1,5 +1,6 @@
 # backend/routes/pcm.py
 import os
+import json
 from datetime import datetime, date
 from flask import Blueprint, request, jsonify, send_file
 from flask_jwt_extended import get_jwt_identity
@@ -77,6 +78,14 @@ def _apply_apartment_to_entry(entry, data, errors):
     entry.apartment_id = apartment_id
     entry.manual_apartment_name = manual
 
+def _extract_extra_data(data):
+    raw = data.get("extra_data")
+    if not raw: return None
+    try:
+        return json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        return None
+
 @pcm_bp.route("/options", methods=["GET"])
 @role_required("PCM")
 def options():
@@ -142,7 +151,7 @@ def create_entry():
     entry_date = _parse_date(data.get("entry_date"), default=date.today())
 
     employee_name = (data.get("employee_name") or "").strip() or None
-    client_name = (data.get("client_name") or "").strip() or None   # ✅ NEW
+    client_name = (data.get("client_name") or "").strip() or None
     purpose = (data.get("purpose") or "").strip() or None
     vehicle_type = (data.get("vehicle_type") or "").strip() or None
 
@@ -171,14 +180,16 @@ def create_entry():
     if errors:
         return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
+    # ✅ FIX: Correctly indented FinanceEntry block
     entry = FinanceEntry(
         department=DEPARTMENT, entry_type=entry_type, category=category,
         patient_name=patient_name, patient_place=patient_place, amount=amount,
         remarks=remarks, entry_date=entry_date,
         created_by_id=int(get_jwt_identity()),
         employee_name=employee_name, purpose=purpose, vehicle_type=vehicle_type,
-        client_name=client_name,                                # ✅ NEW
+        client_name=client_name, 
         apartment_id=apartment_id, manual_apartment_name=manual_apartment_name,
+        extra_data=_extract_extra_data(data), 
     )
     db.session.add(entry)
     db.session.commit()
@@ -197,6 +208,9 @@ def list_entries():
         FinanceEntry.entry_type == "Expenses",
         FinanceEntry.category == SALARY_CATEGORY,
     )
+    
+    # ✅ FIX: Removed the misplaced "if client_name..." block here
+    
     start_date = _parse_date(request.args.get("start_date"))
     end_date = _parse_date(request.args.get("end_date"))
     if start_date: salary_query = salary_query.filter(FinanceEntry.entry_date >= start_date)
@@ -314,10 +328,16 @@ def update_entry(entry_id):
         parsed = _parse_date(data["entry_date"])
         if parsed: entry.entry_date = parsed
     if "employee_name" in data: entry.employee_name = (data["employee_name"] or "").strip() or None
-    if "client_name" in data:                                 # ✅ NEW
+    if "client_name" in data:
         entry.client_name = (data["client_name"] or "").strip() or None
     if "purpose" in data: entry.purpose = (data["purpose"] or "").strip() or None
     if "vehicle_type" in data: entry.vehicle_type = (data["vehicle_type"] or "").strip() or None
+    
+    new_extra = _extract_extra_data(data)
+    if new_extra:
+        existing = dict(entry.extra_data or {})
+        existing.update(new_extra)
+        entry.extra_data = existing
 
     _apply_apartment_to_entry(entry, data, errors)
 
@@ -404,5 +424,3 @@ def import_entries():
         rows, errors = parse_finance_entries_workbook(file.stream, CONFIG, ENTRY_TYPES, CONFIG["categories"])
     except Exception:
         return jsonify({"message": "Could not read the uploaded file. Make sure it's a valid .xlsx."}), 400
-
-    # ...rest of import handler (unchanged from your file; you didn't show it in full)...

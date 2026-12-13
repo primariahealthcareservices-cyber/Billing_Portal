@@ -1,14 +1,15 @@
 // frontend/src/components/FinanceTable.jsx
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Eye, Pencil, Trash2 } from "lucide-react";
 import RemarkCell, { remarkCellStyle } from "./RemarkCell.jsx";
+import api from "../api/axios.js";
 
 const SALARY_CAT = "Salary & Payrolls";
 const REFERRAL_CAT = "Referrals & Deposits";
 
 // Fixed column sets per department
-const LAB_LAYOUT_DEPTS = ["Caredx", "Everglades", "PCM"];
-const FULL_LAYOUT_DEPTS = ["MedTech", "IT", "IT Sales"];
+const LAB_LAYOUT_DEPTS = ["caredx", "everglades", "pcm"];
+const FULL_LAYOUT_DEPTS = ["medtech", "it", "itsales"];
 
 const formatCurrency = (value) => {
   const n = Number(value || 0);
@@ -33,15 +34,15 @@ export const isCorpusEntry = (entry) => {
   return cat.includes("corpus");
 };
 
-// Client name shown in the table.
-// "Referrals & Deposits" entries save the name in employee_name
-// (the form's "Client Name" field), so fall back to it for that category.
 export const getClientName = (entry) => {
   if (!entry) return "—";
   if (entry.client_name) return entry.client_name;
+  if (entry.extra_data?.client_name) return entry.extra_data.client_name;
   if (entry.category === REFERRAL_CAT && entry.employee_name) {
     return entry.employee_name;
   }
+  if (entry.employee_name) return entry.employee_name;
+  if (entry.manual_apartment_name) return entry.manual_apartment_name;
   return "—";
 };
 
@@ -85,20 +86,32 @@ export default function FinanceTable({
   currentDepartment,
   administrationView = false,
 }) {
+  const deptKey = String(currentDepartment || "").toLowerCase().replace(/\s/g, "");
+  const isLabLayout = LAB_LAYOUT_DEPTS.includes(deptKey);
+  const isFullLayout = FULL_LAYOUT_DEPTS.includes(deptKey);
+  const showPatientTest = deptKey === "caredx";
+
+  const [accountNames, setAccountNames] = useState({});
+  useEffect(() => {
+    if (!isLabLayout) return;
+    let cancelled = false;
+    api.get("/apartments")
+      .then((res) => {
+        if (cancelled) return;
+        const list = res.data.apartments || [];
+        setAccountNames(Object.fromEntries(list.map((a) => [a.id, a.organization_name])));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isLabLayout]);
+
   if (!entries.length) {
     return <div className="card empty-state">No entries found.</div>;
   }
 
-  const isLabLayout = LAB_LAYOUT_DEPTS.includes(currentDepartment);
-  const isFullLayout = FULL_LAYOUT_DEPTS.includes(currentDepartment);
   const hasSalary = isFullLayout || entries.some(isSalaryEntry);
   const showClient = isFullLayout || showClientName;
 
-  // -----------------------------------------------------------------------
-  // Header
-  // -----------------------------------------------------------------------
-  // Office Administration uses one consistent transaction layout,
-  // including when the selected records contain salary entries.
   const isAdministrationView =
     administrationView || currentDepartment === "Adminstrationfunctionalunit";
 
@@ -107,8 +120,10 @@ export default function FinanceTable({
       return (
         <tr>
           <th>Date</th>
-          <th>Patient Name</th>
-          <th>Test</th>
+          {/* ✅ MOVED: Client Name / Patient Name before Category */}
+          {!showPatientTest && <th>Client Name</th>}
+          {showPatientTest && <th>Patient Name</th>}
+          {showPatientTest && <th>Test</th>}
           <th className="text-right">Total Paid</th>
           <th>Payment Type</th>
           <th>Account Name</th>
@@ -138,10 +153,11 @@ export default function FinanceTable({
     }
 
     if (hasSalary) {
-      // Salary-aware superset header (works for mixed or salary-only views)
       return (
         <tr>
           <th>Date</th>
+          {/* ✅ MOVED: Client Name before Type & Category */}
+          {showClient && <th>Client Name</th>}
           <th>Type</th>
           <th>Category</th>
           <th>Account Manager</th>
@@ -150,21 +166,20 @@ export default function FinanceTable({
           <th>Exec Dept</th>
           <th className="text-right">Salary</th>
           <th className="text-right">Allowance</th>
-          {showClient && <th>Client Name</th>}
           <th>Comments</th>
           <th className="text-right">Actions</th>
         </tr>
       );
     }
 
-    // Standard (non-salary) header
     return (
       <tr>
         <th>Date</th>
+        {/* ✅ MOVED: Client Name before Type & Category */}
+        {showClientName && <th>Client Name</th>}
         <th>Type</th>
         <th>Category</th>
         {showEmployeeName && <th>Account Manager</th>}
-        {showClientName && <th>Client Name</th>}
         <th className="text-right">Amount</th>
         <th>Payment Type</th>
         <th>Comments</th>
@@ -173,9 +188,6 @@ export default function FinanceTable({
     );
   };
 
-  // -----------------------------------------------------------------------
-  // Row
-  // -----------------------------------------------------------------------
   const renderRow = (entry, idx) => {
     const salary = isSalaryEntry(entry);
 
@@ -191,32 +203,17 @@ export default function FinanceTable({
     const actionsCell = (
       <td className="text-right" style={{ whiteSpace: "nowrap" }}>
         {onView && (
-          <button
-            type="button"
-            className="btn-icon"
-            onClick={() => onView(entry)}
-            title="View"
-          >
+          <button type="button" className="btn-icon" onClick={() => onView(entry)} title="View">
             <Eye size={15} />
           </button>
         )}
         {onEdit && (
-          <button
-            type="button"
-            className="btn-icon"
-            onClick={() => onEdit(entry)}
-            title="Edit"
-          >
+          <button type="button" className="btn-icon" onClick={() => onEdit(entry)} title="Edit">
             <Pencil size={15} />
           </button>
         )}
         {onDelete && (
-          <button
-            type="button"
-            className="btn-icon btn-icon--danger"
-            onClick={() => onDelete(entry)}
-            title="Delete"
-          >
+          <button type="button" className="btn-icon btn-icon--danger" onClick={() => onDelete(entry)} title="Delete">
             <Trash2 size={15} />
           </button>
         )}
@@ -225,24 +222,44 @@ export default function FinanceTable({
     );
 
     if (isLabLayout) {
+      const ex = entry.extra_data || {};
+      
+      const testName = entry.test_name || ex.test_name || "—";
+      const referralBy = entry.referral_by || ex.referral_by || "—";
+      const referralAmount = entry.referral_amount != null ? entry.referral_amount : ex.referral_amount;
+      const referralPaymentType = entry.referral_payment_type || ex.referral_payment_type;
+
       return (
         <tr key={`${entry.id ?? "row"}-${idx}`}>
           <td style={{ whiteSpace: "nowrap" }}>{dateVal}</td>
-          <td>{entry.patient_name || entry.client_name || entry.customer_name || "—"}</td>
-          <td>{entry.test_name || "—"}</td>
+          
+          {/* ✅ MOVED: Client Name / Patient Name before Category */}
+          {!showPatientTest && <td>{entry.client_name || ex.client_name || "—"}</td>}
+          
+          {showPatientTest && (
+            <td>
+              {entry.patient_name ||
+                (entry.entry_type === "Income" ? entry.client_name : "") ||
+                entry.customer_name ||
+                "—"}
+            </td>
+          )}
+          {showPatientTest && <td>{testName}</td>}
+          
           <td className="text-right" style={{ fontWeight: 600 }}>
             {formatCurrency(entry.amount ?? entry.total_amount_paid ?? entry.total_amount)}
           </td>
           <td>{renderPaymentBadge(entry.payment_type)}</td>
           <td>
-            {entry.apartment_name || entry.manual_apartment_name || entry.organization_name || "—"}
+            {entry.apartment_name || entry.manual_apartment_name ||
+              entry.organization_name || accountNames[entry.apartment_id] || "—"}
           </td>
           <td>{entry.employee_name || "—"}</td>
-          <td>{entry.referral_by || "—"}</td>
+          <td>{referralBy}</td>
           <td className="text-right">
-            {entry.referral_amount != null ? formatCurrency(entry.referral_amount) : "—"}
+            {referralAmount != null ? formatCurrency(referralAmount) : "—"}
           </td>
-          <td>{renderPaymentBadge(entry.referral_payment_type)}</td>
+          <td>{renderPaymentBadge(referralPaymentType)}</td>
           <td style={remarkCellStyle}>
             <RemarkCell text={entry.remarks || entry.expense_details || ""} />
           </td>
@@ -255,6 +272,10 @@ export default function FinanceTable({
       return (
         <tr key={entry.id ?? `row-${idx}`}>
           <td style={{ whiteSpace: "nowrap" }}>{dateVal}</td>
+          
+          {/* ✅ MOVED: Client Name before Type & Category */}
+          {showClient && <td>{clientVal}</td>}
+          
           <td>{typeVal}</td>
           <td>{categoryVal}</td>
           <td>{empName}</td>
@@ -269,7 +290,6 @@ export default function FinanceTable({
           <td className="text-right">
             {salary && allowanceAmt != null ? formatCurrency(allowanceAmt) : "—"}
           </td>
-          {showClient && <td>{clientVal}</td>}
           <td
             style={{
               maxWidth: 260,
@@ -289,10 +309,13 @@ export default function FinanceTable({
     return (
       <tr key={entry.id ?? `row-${idx}`}>
         <td style={{ whiteSpace: "nowrap" }}>{dateVal}</td>
+        
+        {/* ✅ MOVED: Client Name before Type & Category */}
+        {showClientName && <td>{clientVal}</td>}
+        
         <td>{typeVal}</td>
         <td>{categoryVal}</td>
         {showEmployeeName && <td>{empName}</td>}
-        {showClientName && <td>{clientVal}</td>}
         <td className="text-right" style={{ fontWeight: 600 }}>
           {formatCurrency(entry.amount)}
         </td>

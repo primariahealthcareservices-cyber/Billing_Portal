@@ -1,5 +1,5 @@
 # backend/routes/itsales.py
-"""IT Sales department finance routes — Income/Expenses/Capital entries with categories."""
+import json
 from datetime import datetime, date
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import get_jwt_identity
@@ -47,6 +47,16 @@ def _read_request_data():
     return request.form
 
 
+def _extract_extra_data(data):
+    raw = data.get("extra_data")
+    if not raw: 
+        return None
+    try:
+        return json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        return None
+
+
 def _salary_query():
     """Corporate-pushed salary rows for IT Sales."""
     return FinanceEntry.query.filter(
@@ -58,12 +68,6 @@ def _salary_query():
 
 
 def _extract_apartment(data, errors):
-    """Return (apartment_id, manual_apartment_name).
-
-    - `""` / `None` / `"null"` → treated as "no org selected" (error unless manual name present).
-    - `"Others"` → manual name is required.
-    - numeric id → must exist in OrganizationAssignment.
-    """
     apartment_id_raw = data.get("apartment_id")
     manual_apartment_name = (data.get("manual_apartment_name") or "").strip() or None
     apartment_id = None
@@ -75,9 +79,7 @@ def _extract_apartment(data, errors):
 
     if apartment_id_raw == "Others":
         if not manual_apartment_name:
-            errors.append(
-                "Organization / Location Name is required when 'Others' is selected."
-            )
+            errors.append("Organization / Location Name is required when 'Others' is selected.")
         return apartment_id, manual_apartment_name
 
     try:
@@ -112,6 +114,71 @@ def options():
         "is_salary_category": SALARY_CATEGORY,
         "capital_categories": list(CAPITAL_CATEGORIES),
     }), 200
+
+
+@itsales_bp.route("/entries", methods=["GET"])
+@role_required("IT Sales")
+def list_entries():
+    main_query = FinanceEntry.query.filter_by(department=DEPARTMENT)
+    main_query = _apply_date_filters(main_query)
+
+    entry_type = request.args.get("entry_type")
+    if entry_type in ENTRY_TYPES:
+        main_query = main_query.filter(FinanceEntry.entry_type == entry_type)
+
+    category = request.args.get("category")
+    if category:
+        main_query = main_query.filter(FinanceEntry.category == category)
+
+    search = request.args.get("search")
+    if search:
+        like = f"%{search}%"
+        main_query = main_query.filter(
+            or_(
+                FinanceEntry.generated_by.ilike(like),
+                FinanceEntry.client_name.ilike(like),
+                FinanceEntry.remarks.ilike(like),
+                FinanceEntry.employee_name.ilike(like),
+                FinanceEntry.team.ilike(like),
+            )
+        )
+
+    main_entries = main_query.order_by(FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()).all()
+
+    salary_entries = []
+    include_salary = (
+        (not entry_type or entry_type == "Expenses")
+        and (not category or category == SALARY_CATEGORY)
+    )
+    if include_salary:
+        salary_q = _salary_query()
+        start_date = _parse_date(request.args.get("start_date"))
+        end_date = _parse_date(request.args.get("end_date"))
+        if start_date:
+            salary_q = salary_q.filter(FinanceEntry.entry_date >= start_date)
+        if end_date:
+            salary_q = salary_q.filter(FinanceEntry.entry_date <= end_date)
+        if search:
+            like = f"%{search}%"
+            salary_q = salary_q.filter(or_(
+                FinanceEntry.employee_name.ilike(like),
+                FinanceEntry.remarks.ilike(like),
+            ))
+        salary_entries = salary_q.order_by(FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()).all()
+
+    combined = []
+    for e in main_entries:
+        d = e.to_dict()
+        if e.category == SALARY_CATEGORY:
+            d["_isSalary"] = True
+        combined.append(d)
+    for e in salary_entries:
+        d = e.to_dict()
+        d["_isSalary"] = True
+        combined.append(d)
+
+    combined.sort(key=lambda x: (x.get("entry_date") or "", x.get("id") or 0), reverse=True)
+    return jsonify({"entries": combined}), 200
 
 
 @itsales_bp.route("/entries", methods=["POST"])
@@ -190,7 +257,6 @@ def create_entry():
     if category not in allowed_categories:
         errors.append(f"category must be one of: {', '.join(allowed_categories)}.")
 
-    # Per-category "name" requirements
     if entry_type == "Income" and category == "Referrals & Deposits":
         if not client_name and not generated_by:
             errors.append("Client name is required for Referrals & Deposits.")
@@ -242,9 +308,6 @@ def create_entry():
     if errors:
         return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
-    # For "Referrals & Deposits" the frontend sends the value in `employee_name`
-    # (categoryFieldConfig.labelName === "Client Name" → body.client_name = form.employee_name).
-    # Persist a sane client_name so reports show it.
     resolved_client_name = client_name
     if category == "Referrals & Deposits" and not resolved_client_name:
         resolved_client_name = generated_by or employee_name
@@ -253,7 +316,7 @@ def create_entry():
         department=DEPARTMENT, entry_type=entry_type, category=category,
         generated_by=generated_by,
         revenue_type=revenue_type if CONFIG["show_revenue_type"] else None,
-        client_name=resolved_client_name if CONFIG["show_client_name"] else None,
+        client_name=resolved_client_name,
         gst_number=gst_number if CONFIG["show_gst_number"] else None,
         amount=total_amount, base_amount=base_amount,
         gst_tax_percent=gst_tax_percent,
@@ -268,76 +331,12 @@ def create_entry():
         vehicle_type=vehicle_type, team=team,
         apartment_id=apartment_id,
         manual_apartment_name=manual_apartment_name,
+        extra_data=_extract_extra_data(data),
     )
     db.session.add(entry)
     db.session.commit()
 
     return jsonify({"message": "Entry created.", "entry": entry.to_dict()}), 201
-
-
-@itsales_bp.route("/entries", methods=["GET"])
-@role_required("IT Sales")
-def list_entries():
-    main_query = FinanceEntry.query.filter_by(department=DEPARTMENT)
-    main_query = _apply_date_filters(main_query)
-
-    entry_type = request.args.get("entry_type")
-    if entry_type in ENTRY_TYPES:
-        main_query = main_query.filter(FinanceEntry.entry_type == entry_type)
-
-    category = request.args.get("category")
-    if category:
-        main_query = main_query.filter(FinanceEntry.category == category)
-
-    search = request.args.get("search")
-    if search:
-        like = f"%{search}%"
-        main_query = main_query.filter(
-            or_(
-                FinanceEntry.generated_by.ilike(like),
-                FinanceEntry.client_name.ilike(like),
-                FinanceEntry.remarks.ilike(like),
-                FinanceEntry.employee_name.ilike(like),
-                FinanceEntry.team.ilike(like),
-            )
-        )
-
-    main_entries = main_query.order_by(FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()).all()
-
-    salary_entries = []
-    include_salary = (
-        (not entry_type or entry_type == "Expenses")
-        and (not category or category == SALARY_CATEGORY)
-    )
-    if include_salary:
-        salary_q = _salary_query()
-        start_date = _parse_date(request.args.get("start_date"))
-        end_date = _parse_date(request.args.get("end_date"))
-        if start_date:
-            salary_q = salary_q.filter(FinanceEntry.entry_date >= start_date)
-        if end_date:
-            salary_q = salary_q.filter(FinanceEntry.entry_date <= end_date)
-        if search:
-            like = f"%{search}%"
-            salary_q = salary_q.filter(or_(
-                FinanceEntry.employee_name.ilike(like),
-                FinanceEntry.remarks.ilike(like),
-            ))
-        salary_entries = salary_q.order_by(FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()).all()
-
-    combined = []
-    for e in main_entries:
-        d = e.to_dict()
-        if e.category == SALARY_CATEGORY:
-            d["_isSalary"] = True
-        combined.append(d)
-    for e in salary_entries:
-        d = e.to_dict()
-        d["_isSalary"] = True
-        combined.append(d)
-
-    combined.sort(key=lambda x: (x.get("entry_date") or "", x.get("id") or 0), reverse=True)
-    return jsonify({"entries": combined}), 200
 
 
 @itsales_bp.route("/entries/<int:entry_id>", methods=["PUT"])
@@ -435,7 +434,6 @@ def update_entry(entry_id):
         try:
             amt = float(data["amount"])
             if amt > 0:
-                # Treat incoming amount as BASE (matches create_entry)
                 entry.base_amount = amt
                 gst = float(entry.gst_tax_percent or 0)
                 entry.gst_tax_amount = round(amt * gst / 100, 2)
@@ -479,6 +477,12 @@ def update_entry(entry_id):
         entry.invoice_filename = None
         entry.invoice_original_name = None
         entry.invoice_mimetype = None
+
+    new_extra = _extract_extra_data(data)
+    if new_extra:
+        existing = dict(entry.extra_data or {})
+        existing.update(new_extra)
+        entry.extra_data = existing
 
     if entry.entry_type == "Expenses" and entry.category != SALARY_CATEGORY and not entry.remarks:
         errors.append("Remarks are required.")

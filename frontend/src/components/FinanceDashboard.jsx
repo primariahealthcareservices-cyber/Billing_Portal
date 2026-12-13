@@ -13,6 +13,9 @@ import api from "../api/axios.js";
 
 const PAGE_SIZE = 25;
 
+// Departments that show the same fixed columns as the CEO dashboard
+const FIXED_COLUMN_DEPTS = ["caredx", "pcm", "everglades", "medtech", "it", "itsales"];
+
 const SALARY_LABEL = "Salary & Payrolls";
 
 const STANDARD_CATEGORIES = [
@@ -146,10 +149,13 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
     }
   }, [apiBase]);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (override) => {
     setLoading(true);
     try {
-      const params = { start_date: startDate, end_date: endDate };
+      const params = {
+        start_date: override?.start_date ?? startDate,
+        end_date: override?.end_date ?? endDate,
+      };
       if (searchTerm) params.search = searchTerm;
       if (typeFilter) params.entry_type = typeFilter;
       if (selectedCategory) params.category = selectedCategory;
@@ -157,7 +163,10 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
       const [entriesRes, summaryRes] = await Promise.all([
         api.get(`/${apiBase}/entries`, { params }),
         api.get(`/${apiBase}/summary`, {
-          params: { start_date: startDate, end_date: endDate },
+          params: {
+            start_date: override?.start_date ?? startDate,
+            end_date: override?.end_date ?? endDate,
+          },
         }),
       ]);
       setEntries(entriesRes.data.entries);
@@ -329,6 +338,32 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
     setFormOpen(true);
   };
 
+  const handleEntrySaved = useCallback(async () => {
+    if (editingEntry?.entry_date) {
+      const savedDate = editingEntry.entry_date;
+      let newStart = startDate;
+      let newEnd = endDate;
+
+      if (savedDate < startDate) newStart = savedDate;
+      if (savedDate > endDate) newEnd = savedDate;
+
+      if (newStart !== startDate || newEnd !== endDate) {
+        setStartDate(newStart);
+        setEndDate(newEnd);
+        await fetchData({ start_date: newStart, end_date: newEnd });
+        return;
+      }
+    }
+    if (
+      (selectedCategory && editingEntry?.category !== selectedCategory) ||
+      (typeFilter && editingEntry?.entry_type !== typeFilter)
+    ) {
+      setSelectedCategory(null);
+      setTypeFilter("");
+    }
+    await fetchData();
+  }, [fetchData, editingEntry, startDate, endDate, selectedCategory, typeFilter]);
+
   const handleAllCategories = () => {
     setSelectedCategory(null);
     setTypeFilter("");
@@ -426,7 +461,7 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
             onTypeFilterChange={setTypeFilter}
             showTypeFilter={isCorporate}
           />
-          
+
           <div
             style={{
               position: "absolute",
@@ -494,6 +529,7 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
             <>
               <FinanceTable
                 entries={paginatedEntries}
+                currentDepartment={FIXED_COLUMN_DEPTS.includes(apiBase) ? department : undefined}
                 onEdit={(entry) => openEditEntry(rawEntryFor(entry))}
                 onDelete={(entry) => handleDelete(rawEntryFor(entry))}
                 showEmployeeName={showEmployeeName}
@@ -559,15 +595,17 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
 
       <FinanceEntryForm
         open={formOpen}
-        onClose={() => setFormOpen(false)}
-        onSaved={fetchData}
+        onClose={() => {
+          setFormOpen(false);
+          setTimeout(() => setEditingEntry(null), 0);
+        }}
+        onSaved={handleEntrySaved}
         department={department}
         options={options}
         editingEntry={editingEntry}
         showClientName={showClientName}
       />
 
-      {/* ✅ FIXED: Using the correct state variables (showApartmentModal) and passing department */}
       <ApartmentManagerModal
         open={showApartmentModal}
         onClose={() => setShowApartmentModal(false)}
