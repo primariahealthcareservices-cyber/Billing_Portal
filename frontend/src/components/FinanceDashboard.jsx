@@ -13,7 +13,6 @@ import api from "../api/axios.js";
 
 const PAGE_SIZE = 25;
 
-// Departments that show the same fixed columns as the CEO dashboard
 const FIXED_COLUMN_DEPTS = ["caredx", "pcm", "everglades", "medtech", "it", "itsales"];
 
 const SALARY_LABEL = "Salary & Payrolls";
@@ -108,8 +107,7 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState(null);
-  
-  // State to control the Apartment Modal
+
   const [showApartmentModal, setShowApartmentModal] = useState(false);
 
   const fileInputRef = useRef(null);
@@ -149,12 +147,14 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
     }
   }, [apiBase]);
 
+  // ✅ FIX: add _t cache-buster
   const fetchData = useCallback(async (override) => {
     setLoading(true);
     try {
       const params = {
         start_date: override?.start_date ?? startDate,
         end_date: override?.end_date ?? endDate,
+        _t: Date.now(), // ✅ cache-buster
       };
       if (searchTerm) params.search = searchTerm;
       if (typeFilter) params.entry_type = typeFilter;
@@ -166,6 +166,7 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
           params: {
             start_date: override?.start_date ?? startDate,
             end_date: override?.end_date ?? endDate,
+            _t: Date.now(), // ✅ cache-buster
           },
         }),
       ]);
@@ -237,7 +238,7 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
     try {
       await api.delete(`/${apiBase}/entries/${entry.id}`);
       toast.success("Entry deleted.");
-      fetchData();
+      await fetchData(); // ✅ awaited
     } catch {
       toast.error("Failed to delete entry.");
     }
@@ -319,291 +320,183 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
       const { imported, errors } = res.data;
       if (imported > 0) toast.success(`Imported ${imported} entr${imported === 1 ? "y" : "ies"}.`);
       if (errors && errors.length) toast.error(`${errors.length} row(s) skipped — check the sheet formatting.`);
-      fetchData();
+      await fetchData(); // ✅ awaited
     } catch (err) {
-      const msg = err.response?.data?.message || "Failed to import the Excel file.";
-      toast.error(msg);
+      toast.error(err.response?.data?.message || "Failed to import Excel file.");
     } finally {
       setImporting(false);
     }
   };
 
-  const openNewEntry = () => {
-    setEditingEntry(null);
-    setFormOpen(true);
-  };
+  const openNewEntry = () => { setEditingEntry(null); setFormOpen(true); };
 
   const openEditEntry = (entry) => {
-    setEditingEntry(entry);
+    setEditingEntry(rawEntryFor(entry));
     setFormOpen(true);
   };
 
-  const handleEntrySaved = useCallback(async () => {
-    if (editingEntry?.entry_date) {
-      const savedDate = editingEntry.entry_date;
-      let newStart = startDate;
-      let newEnd = endDate;
-
-      if (savedDate < startDate) newStart = savedDate;
-      if (savedDate > endDate) newEnd = savedDate;
-
-      if (newStart !== startDate || newEnd !== endDate) {
-        setStartDate(newStart);
-        setEndDate(newEnd);
-        await fetchData({ start_date: newStart, end_date: newEnd });
-        return;
-      }
-    }
-    if (
-      (selectedCategory && editingEntry?.category !== selectedCategory) ||
-      (typeFilter && editingEntry?.entry_type !== typeFilter)
-    ) {
-      setSelectedCategory(null);
-      setTypeFilter("");
-    }
+  // ✅ FIX: expose an awaited save handler that the form will call
+  const handleSaved = async () => {
     await fetchData();
-  }, [fetchData, editingEntry, startDate, endDate, selectedCategory, typeFilter]);
-
-  const handleAllCategories = () => {
-    setSelectedCategory(null);
-    setTypeFilter("");
   };
-
-  const handleCategorySelect = (cat) => {
-    setSelectedCategory(cat);
-    if (typeFilter === CAPITAL_FILTER) setTypeFilter("");
-  };
-
-  const handleCapitalSelect = () => {
-    setTypeFilter(CAPITAL_FILTER);
-    setSelectedCategory(null);
-  };
-
-  const renderCategoryPanel = () => (
-    <div className="card" style={{ marginBottom: 16 }}>
-      <p className="section-title" style={{ marginBottom: 12 }}>Categories</p>
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
-          gap: 10,
-        }}
-      >
-        <button
-          type="button"
-          className={`btn ${!selectedCategory && typeFilter !== CAPITAL_FILTER ? "btn-primary" : "btn-secondary"}`}
-          onClick={handleAllCategories}
-          style={categoryBtnStyle}
-        >
-          All Categories
-        </button>
-
-        {STANDARD_CATEGORIES.map((cat) => (
-          <button
-            key={cat}
-            type="button"
-            className={`btn ${selectedCategory === cat ? "btn-primary" : "btn-secondary"}`}
-            onClick={() => handleCategorySelect(cat)}
-            style={categoryBtnStyle}
-          >
-            {cat}
-          </button>
-        ))}
-
-        {isCorporate && (
-          <button
-            type="button"
-            className={`btn ${typeFilter === CAPITAL_FILTER ? "btn-primary" : "btn-secondary"}`}
-            onClick={handleCapitalSelect}
-            style={categoryBtnStyle}
-            title="Show Capital entries only"
-          >
-            Capital
-          </button>
-        )}
-
-        <button
-          type="button"
-          className="btn btn-secondary"
-          onClick={handleAllCategories}
-          style={{ ...categoryBtnStyle, gap: 6 }}
-          title="Clear category filter"
-        >
-          <RotateCcw size={14} /> Clear
-        </button>
-      </div>
-    </div>
-  );
 
   return (
     <div className="page">
-      <Navbar title={title} roleColor={roleColor} onCopperBook={onCopperBook} />
-
+      <Navbar title={title || `${department} Dashboard`} roleColor={roleColor || "#2563eb"} onCopperBook={onCopperBook} />
       <main className="page-main">
-        <div style={{ position: "relative", marginBottom: 16 }}>
-          <FilterBar
-            startDate={startDate}
-            endDate={endDate}
-            onStartDateChange={setStartDate}
-            onEndDateChange={setEndDate}
-            onApply={fetchData}
-            onReset={handleReset}
-            onExport={handleExport}
-            exportLabel={supportsExcelImportExport ? "Export Excel" : "Export CSV"}
-            onAddNew={openNewEntry}
-            searchTerm={searchTerm}
-            onSearchChange={setSearchTerm}
-            quarter={quarter}
-            year={year}
-            onQuarterChange={setQuarter}
-            onYearChange={setYear}
-            typeFilter={typeFilter}
-            onTypeFilterChange={setTypeFilter}
-            showTypeFilter={isCorporate}
-          />
-
-          <div
-            style={{
-              position: "absolute",
-              bottom: "20px",
-              right: "150px",
-              zIndex: 10,
-            }}
-          >
+        <FilterBar
+          startDate={startDate}
+          endDate={endDate}
+          onStartDateChange={setStartDate}
+          onEndDateChange={setEndDate}
+          searchTerm={searchTerm}
+          onSearchChange={setSearchTerm}
+          quarter={quarter}
+          year={year}
+          onQuarterChange={setQuarter}
+          onYearChange={setYear}
+          onReset={handleReset}
+          onExport={handleExport}
+          onImportClick={handleImportClick}
+          importing={importing}
+          supportsImport={supportsExcelImportExport}
+          extraActions={
             <button
               type="button"
-              className="btn btn-secondary"
               onClick={() => setShowApartmentModal(true)}
-              style={{ display: "inline-flex", alignItems: "center", gap: 6, height: 40 }}
+              className="btn btn-secondary"
+              style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
             >
               <Building2 size={16} /> Add Apartments
             </button>
-          </div>
-        </div>
+          }
+        />
 
-        {supportsExcelImportExport && (
-          <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".xlsx,.xlsm"
-              style={{ display: "none" }}
-              onChange={handleImportFileChange}
-            />
-            <button type="button" className="btn btn-secondary" onClick={handleImportClick} disabled={importing}>
-              {importing ? "Importing..." : "Import Excel"}
-            </button>
-          </div>
-        )}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".xlsx,.xlsm"
+          onChange={handleImportFileChange}
+          style={{ display: "none" }}
+        />
 
-        {renderCategoryPanel()}
+        {loading ? (
+          <div className="card empty-state">Loading...</div>
+        ) : (
+          <>
+            {summary && (
+              <StatCards
+                totalIncome={summary.total_income}
+                totalExpenses={summary.total_expenses}
+                totalCapital={summary.total_capital}
+                profit={summary.profit}
+                entryCount={summary.entry_count}
+              />
+            )}
 
-        {summary && (
-          <StatCards
-            totalIncome={summary.total_income}
-            totalExpenses={summary.total_expenses}
-            totalCapital={summary.total_capital}
-            profit={summary.profit}
-            entryCount={summary.entry_count}
-            showCapital={isCorporate}
-          />
-        )}
+            {summary && (
+              <FinanceCharts
+                trend={summary.trend || []}
+                categoryBreakdown={summary.category_breakdown || []}
+              />
+            )}
 
-        {summary && (
-          <FinanceCharts
-            trend={summary.trend}
-            categoryBreakdown={summary.category_breakdown}
-            showCapital={isCorporate}
-          />
-        )}
+            <div className="card" style={{ marginBottom: 16 }}>
+              <p className="section-title" style={{ marginBottom: 12 }}>Categories</p>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 10 }}>
+                <button
+                  type="button"
+                  className={`btn ${!selectedCategory && !typeFilter ? "btn-primary" : "btn-secondary"}`}
+                  onClick={() => { setSelectedCategory(null); setTypeFilter(""); }}
+                  style={categoryBtnStyle}
+                >
+                  All Categories
+                </button>
+                {STANDARD_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    className={`btn ${selectedCategory === cat ? "btn-primary" : "btn-secondary"}`}
+                    onClick={() => setSelectedCategory(cat)}
+                    style={categoryBtnStyle}
+                  >
+                    {cat}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => { setSelectedCategory(null); setTypeFilter(""); }}
+                  style={{ ...categoryBtnStyle, gap: 6 }}
+                  title="Clear category filter"
+                >
+                  <RotateCcw size={14} /> Clear
+                </button>
+              </div>
+            </div>
 
-        <div>
-          <p className="section-title" style={{ marginBottom: 12 }}>
-            Finance Entries
-            {typeFilter && <span style={{ fontSize: 14, color: "#6b7280", marginLeft: 8 }}>({typeFilter})</span>}
-            {selectedCategory && <span style={{ fontSize: 14, color: "#6b7280", marginLeft: 8 }}>— {selectedCategory}</span>}
-          </p>
-          {loading ? (
-            <div className="card empty-state">Loading...</div>
-          ) : (
-            <>
+            <div className="section-header">
+              <p className="section-title">
+                {department} — Transactions
+                {typeFilter && ` — ${typeFilter}`}
+                {selectedCategory && ` — ${selectedCategory}`}
+              </p>
+              <button type="button" onClick={openNewEntry} className="btn btn-primary">
+                Add Entry
+              </button>
+            </div>
+
+            {paginatedEntries.length === 0 ? (
+              <div className="card empty-state">
+                No entries found for the selected period.
+              </div>
+            ) : (
               <FinanceTable
                 entries={paginatedEntries}
-                currentDepartment={FIXED_COLUMN_DEPTS.includes(apiBase) ? department : undefined}
-                onEdit={(entry) => openEditEntry(rawEntryFor(entry))}
-                onDelete={(entry) => handleDelete(rawEntryFor(entry))}
+                currentDepartment={department}
+                administrationView={isAdministration}
                 showEmployeeName={showEmployeeName}
                 showClientName={showClientName}
-                hideClientName={!showClientName}
+                onView={(e) => toast(e.purpose || "—")}
+                onEdit={openEditEntry}
+                onDelete={handleDelete}
               />
+            )}
 
-              {totalEntries > 0 && (
-                <div
-                  className="card"
-                  style={{
-                    display: "flex", justifyContent: "space-between",
-                    alignItems: "center", gap: 12, flexWrap: "wrap", marginTop: 12,
-                  }}
-                >
-                  <span style={{ fontSize: 13, color: "#6b7280" }}>
-                    Showing {rangeStart}–{rangeEnd} of {totalEntries} transactions
-                  </span>
-
-                  <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+            {totalPages > 1 && (
+              <div className="pagination" style={{ display: "flex", justifyContent: "center", gap: 8, marginTop: 16, alignItems: "center", flexWrap: "wrap" }}>
+                <span style={{ display: "flex", alignItems: "center", marginRight: 8, color: "#6b7280", fontSize: 14 }}>
+                  Showing {rangeStart}–{rangeEnd} of {totalEntries} entries
+                </span>
+                <button className="btn btn-secondary" onClick={() => setCurrentPage((p) => Math.max(1, p - 1))} disabled={safePage === 1}>Previous</button>
+                {pageNumbers.map((p, idx) =>
+                  p === "…" ? (
+                    <span key={`e-${idx}`} style={{ padding: "0 4px" }}>…</span>
+                  ) : (
                     <button
-                      type="button"
-                      className="btn btn-secondary"
-                      disabled={safePage === 1}
-                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      key={p}
+                      className={`btn ${p === safePage ? "btn-primary" : "btn-secondary"}`}
+                      onClick={() => setCurrentPage(p)}
                     >
-                      Previous
+                      {p}
                     </button>
-
-                    {pageNumbers.map((p, idx) =>
-                      p === "…" ? (
-                        <span key={`ellipsis-${idx}`} style={{ padding: "0 6px", color: "#9ca3af" }}>
-                          …
-                        </span>
-                      ) : (
-                        <button
-                          key={p}
-                          type="button"
-                          className={`btn ${p === safePage ? "btn-primary" : "btn-secondary"}`}
-                          onClick={() => setCurrentPage(p)}
-                          style={{ minWidth: 36 }}
-                        >
-                          {p}
-                        </button>
-                      )
-                    )}
-
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      disabled={safePage === totalPages}
-                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                    >
-                      Next
-                    </button>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
+                  )
+                )}
+                <button className="btn btn-secondary" onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))} disabled={safePage === totalPages}>Next</button>
+              </div>
+            )}
+          </>
+        )}
       </main>
 
+      {/* ✅ FIX: await the save so the refetch always runs after the write */}
       <FinanceEntryForm
         open={formOpen}
-        onClose={() => {
-          setFormOpen(false);
-          setTimeout(() => setEditingEntry(null), 0);
-        }}
-        onSaved={handleEntrySaved}
+        onClose={() => setFormOpen(false)}
+        onSaved={handleSaved}
+        editingEntry={editingEntry}
         department={department}
         options={options}
-        editingEntry={editingEntry}
-        showClientName={showClientName}
       />
 
       <ApartmentManagerModal

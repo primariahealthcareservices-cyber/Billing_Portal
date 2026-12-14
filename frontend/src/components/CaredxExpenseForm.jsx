@@ -3,6 +3,7 @@ import React, { useState, useEffect } from "react";
 import { X } from "lucide-react";
 import toast from "react-hot-toast";
 import api from "../api/axios.js";
+import { ACCOUNT_MANAGERS } from "../constants/accountManagers.js";
 
 const today = () => new Date().toISOString().split("T")[0];
 
@@ -83,6 +84,10 @@ export default function CaredxExpenseForm({ open, onClose, onSaved, editingExpen
       if (name === "apartment_id" && value !== "Others") {
         next.manual_apartment_name = "";
       }
+      if (name === "apartment_id") {
+        const picked = apartments.find((a) => String(a.id) === value);
+        next.employee_name = picked?.transaction_owner || "";
+      }
       return next;
     });
   };
@@ -128,7 +133,8 @@ export default function CaredxExpenseForm({ open, onClose, onSaved, editingExpen
     const payload = {
       ...form,
       apartment_id: form.apartment_id === "Others" ? null : Number(form.apartment_id),
-      manual_apartment_name: form.apartment_id === "Others" ? form.manual_apartment_name.trim() : null,
+      manual_apartment_name:
+        form.apartment_id === "Others" ? form.manual_apartment_name.trim() : null,
     };
 
     setSaving(true);
@@ -140,7 +146,12 @@ export default function CaredxExpenseForm({ open, onClose, onSaved, editingExpen
         await api.post("/caredx/expenses", payload);
         toast.success("Expense added.");
       }
-      onSaved();
+
+      // ✅ FIX: await the parent's refetch BEFORE closing the modal.
+      // Previously this was a bare `onSaved(); onClose();` — the refetch
+      // raced the write and read stale data, so the dashboard never
+      // showed the update.
+      await onSaved();
       onClose();
     } catch (err) {
       const msg =
@@ -221,7 +232,9 @@ export default function CaredxExpenseForm({ open, onClose, onSaved, editingExpen
           {/* Organization Dropdown */}
           {!isBlockedCategory && (
             <div className="form-group">
-              <label className="form-label">Select Organization name <span style={{ color: "red" }}>*</span></label>
+              <label className="form-label">
+                Select Organization name <span style={{ color: "red" }}>*</span>
+              </label>
               <select
                 name="apartment_id"
                 value={form.apartment_id}
@@ -282,16 +295,25 @@ export default function CaredxExpenseForm({ open, onClose, onSaved, editingExpen
             <>
               <div className="form-group">
                 <label className="form-label">
-                  Employee Name <span style={{ color: "red" }}>*</span>
+                  Account Manager <span style={{ color: "red" }}>*</span>
                 </label>
-                <input
+                <select
                   name="employee_name"
                   value={form.employee_name}
                   onChange={handleChange}
-                  placeholder="e.g. Employee name"
                   className="form-control"
                   required
-                />
+                >
+                  <option value="">Select account manager</option>
+                  {(form.employee_name && !ACCOUNT_MANAGERS.includes(form.employee_name)
+                    ? [...ACCOUNT_MANAGERS, form.employee_name]
+                    : ACCOUNT_MANAGERS
+                  ).map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="form-group">
@@ -355,11 +377,7 @@ export default function CaredxExpenseForm({ open, onClose, onSaved, editingExpen
               disabled={saving || isBlockedCategory}
               className="btn btn-primary"
             >
-              {saving
-                ? "Saving..."
-                : editingExpense
-                ? "Update Expense"
-                : "Save Expense"}
+              {saving ? "Saving..." : editingExpense ? "Update Expense" : "Save Expense"}
             </button>
           </div>
         </form>

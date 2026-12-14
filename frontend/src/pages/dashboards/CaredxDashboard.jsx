@@ -59,7 +59,6 @@ const formatCurrency = (value) => {
 export default function CaredxDashboard() {
   const currentYear = new Date().getFullYear().toString();
 
-  // ✅ NEW: State for form options
   const [options, setOptions] = useState(null);
 
   const [quarter, setQuarter] = useState("All");
@@ -94,23 +93,25 @@ export default function CaredxDashboard() {
   const [expenseFormOpen, setExpenseFormOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState(null);
 
-  // Apartment Modal state
   const [showApartmentModal, setShowApartmentModal] = useState(false);
 
   const [salaryEntries, setSalaryEntries] = useState([]);
-  
+
   const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
   const currentUserDepartment = currentUser.department;
 
-  const dateParams = {};
-  if (startDate) dateParams.start_date = startDate;
-  if (endDate) dateParams.end_date = endDate;
-  if (quarter !== "All") {
-    dateParams.quarter = quarter;
-    dateParams.year = year;
-  }
+  // ✅ FIX: build date params inside the fetchers so a cache-buster can be added
+  const dateParams = useMemo(() => {
+    const p = {};
+    if (startDate) p.start_date = startDate;
+    if (endDate) p.end_date = endDate;
+    if (quarter !== "All") {
+      p.quarter = quarter;
+      p.year = year;
+    }
+    return p;
+  }, [startDate, endDate, quarter, year]);
 
-  // ✅ NEW: Fetch options
   const fetchOptions = useCallback(async () => {
     try {
       const res = await api.get("/caredx/options");
@@ -124,7 +125,9 @@ export default function CaredxDashboard() {
   const fetchSummary = useCallback(async () => {
     setSummaryLoading(true);
     try {
-      const response = await api.get("/caredx/lab-entries/summary", { params: dateParams });
+      const response = await api.get("/caredx/lab-entries/summary", {
+        params: { ...dateParams, _t: Date.now() }, // ✅ cache-buster
+      });
       setSummary(response.data);
     } catch (error) {
       console.error("Summary error:", error);
@@ -132,12 +135,12 @@ export default function CaredxDashboard() {
     } finally {
       setSummaryLoading(false);
     }
-  }, [startDate, endDate, quarter, year]);
+  }, [dateParams]);
 
   const fetchLabEntries = useCallback(async () => {
     setLabLoading(true);
     try {
-      const params = { ...dateParams };
+      const params = { ...dateParams, _t: Date.now() }; // ✅ cache-buster
       if (labSearch.trim()) params.search = labSearch.trim();
       if (paymentTypeFilter) params.payment_type = paymentTypeFilter;
       const response = await api.get("/caredx/lab-entries", { params });
@@ -151,12 +154,14 @@ export default function CaredxDashboard() {
     } finally {
       setLabLoading(false);
     }
-  }, [startDate, endDate, quarter, year, labSearch, paymentTypeFilter]);
+  }, [dateParams, labSearch, paymentTypeFilter]);
 
   const fetchExpenses = useCallback(async () => {
     setExpensesLoading(true);
     try {
-      const response = await api.get("/caredx/expenses", { params: dateParams });
+      const response = await api.get("/caredx/expenses", {
+        params: { ...dateParams, _t: Date.now() }, // ✅ cache-buster
+      });
       setExpenses(Array.isArray(response.data?.expenses) ? response.data.expenses : []);
       setExpensePage(1);
     } catch (error) {
@@ -167,28 +172,38 @@ export default function CaredxDashboard() {
     } finally {
       setExpensesLoading(false);
     }
-  }, [startDate, endDate, quarter, year]);
+  }, [dateParams]);
 
   const fetchSalaries = useCallback(async () => {
     try {
-      const response = await api.get("/caredx/salaries", { params: dateParams });
+      const response = await api.get("/caredx/salaries", {
+        params: { ...dateParams, _t: Date.now() }, // ✅ cache-buster
+      });
       setSalaryEntries(Array.isArray(response.data?.salaries) ? response.data.salaries : []);
     } catch (error) {
       console.warn("Salary fetch failed:", error?.response?.data?.message || error.message);
       setSalaryEntries([]);
     }
-  }, [startDate, endDate, quarter, year]);
+  }, [dateParams]);
 
+  // ✅ FIX: refetchAll is a plain async function so the form's `onSaved`
+  // always runs against the latest state and is guaranteed to be awaited.
   const refetchAll = useCallback(async () => {
-    await Promise.all([fetchSummary(), fetchLabEntries(), fetchExpenses(), fetchSalaries()]);
+    await Promise.all([
+      fetchSummary(),
+      fetchLabEntries(),
+      fetchExpenses(),
+      fetchSalaries(),
+    ]);
   }, [fetchSummary, fetchLabEntries, fetchExpenses, fetchSalaries]);
 
-  // ✅ NEW: Load options on mount
   useEffect(() => {
     fetchOptions();
   }, [fetchOptions]);
 
-  useEffect(() => { refetchAll(); }, [refetchAll]);
+  useEffect(() => {
+    refetchAll();
+  }, [refetchAll]);
 
   const normalizedSalaryEntries = useMemo(() => {
     return salaryEntries.map((s, idx) => ({
@@ -295,23 +310,25 @@ export default function CaredxDashboard() {
     if (typeFilter === "Capital") setTypeFilter("");
   };
 
-  const openNewLabEntry = () => { 
-    setEditingLabEntry(null); 
-    setLabFormOpen(true); 
+  const openNewLabEntry = () => {
+    setEditingLabEntry(null);
+    setLabFormOpen(true);
   };
-  
-  const openEditLabEntry = (entry) => { 
-    setEditingLabEntry(entry); 
-    setLabFormOpen(true); 
+
+  const openEditLabEntry = (entry) => {
+    setEditingLabEntry(entry);
+    setLabFormOpen(true);
   };
 
   const handleLabDelete = async (entry) => {
-    const confirmed = window.confirm(`Delete the lab entry for "${entry.patient_name}" dated ${entry.entry_date}?`);
+    const confirmed = window.confirm(
+      `Delete the lab entry for "${entry.patient_name}" dated ${entry.entry_date}?`
+    );
     if (!confirmed) return;
     try {
       await api.delete(`/caredx/lab-entries/${entry.id}`);
       toast.success("Lab entry deleted.");
-      await refetchAll();
+      await refetchAll(); // ✅ awaited
     } catch (error) {
       console.error("Delete lab entry error:", error);
       toast.error(error.response?.data?.message || "Failed to delete lab entry.");
@@ -338,11 +355,12 @@ export default function CaredxDashboard() {
       const result = response.data || {};
       setLastImportResult(result);
       toast.success(result.message || "Excel imported successfully.");
-      await refetchAll();
+      await refetchAll(); // ✅ awaited
     } catch (error) {
       console.error("Excel import error:", error);
       const errors = error.response?.data?.errors;
-      const message = Array.isArray(errors) ? errors.join(" ")
+      const message = Array.isArray(errors)
+        ? errors.join(" ")
         : error.response?.data?.message || "Import failed. Please check the Excel file.";
       toast.error(message);
     } finally {
@@ -352,8 +370,13 @@ export default function CaredxDashboard() {
 
   const handleLabExport = async () => {
     try {
-      const response = await api.get("/caredx/lab-entries/export", { params: dateParams, responseType: "blob" });
-      const blob = new Blob([response.data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+      const response = await api.get("/caredx/lab-entries/export", {
+        params: dateParams,
+        responseType: "blob",
+      });
+      const blob = new Blob([response.data], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -384,12 +407,14 @@ export default function CaredxDashboard() {
       toast.error("Salary entries can only be deleted from Corporate Management.");
       return;
     }
-    const confirmed = window.confirm(`Delete the "${expense.category}" expense dated ${expense.expense_date}?`);
+    const confirmed = window.confirm(
+      `Delete the "${expense.category}" expense dated ${expense.expense_date}?`
+    );
     if (!confirmed) return;
     try {
       await api.delete(`/caredx/expenses/${expense.id}`);
       toast.success("Expense deleted.");
-      await refetchAll();
+      await refetchAll(); // ✅ awaited
     } catch (error) {
       console.error("Delete expense error:", error);
       toast.error(error.response?.data?.message || "Failed to delete expense.");
@@ -454,7 +479,7 @@ export default function CaredxDashboard() {
 
       <main className="page-main">
         {/* ============ FILTER BAR ============ */}
-        <div className="card filter-bar" style={{ flexWrap: 'wrap', gap: '16px', alignItems: 'flex-end' }}>
+        <div className="card filter-bar" style={{ flexWrap: "wrap", gap: "16px", alignItems: "flex-end" }}>
           <div className="form-group" style={{ minWidth: 120 }}>
             <label className="form-label">QUARTER</label>
             <select value={quarter} onChange={handleQuarterChange} className="form-control">
@@ -493,12 +518,16 @@ export default function CaredxDashboard() {
           </div>
           <div className="form-group" style={{ minWidth: 120 }}>
             <label className="form-label">PAYMENT TYPE</label>
-            <select value={paymentTypeFilter} onChange={(event) => setPaymentTypeFilter(event.target.value)} className="form-control">
+            <select
+              value={paymentTypeFilter}
+              onChange={(event) => setPaymentTypeFilter(event.target.value)}
+              className="form-control"
+            >
               <option value="">All</option>
               {PAYMENT_TYPES.map((pt) => (<option key={pt} value={pt}>{pt}</option>))}
             </select>
           </div>
-          <div className="filter-actions" style={{ marginLeft: 'auto', display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <div className="filter-actions" style={{ marginLeft: "auto", display: "flex", gap: "8px", alignItems: "center" }}>
             <button type="button" onClick={refetchAll} className="btn btn-primary">
               <Filter size={16} /> Apply Filter
             </button>
@@ -508,12 +537,12 @@ export default function CaredxDashboard() {
             <button type="button" onClick={handleLabExport} className="btn btn-secondary">
               <Download size={16} /> Export CSV
             </button>
-            
+
             <button
               type="button"
               onClick={() => setShowApartmentModal(true)}
               className="btn btn-secondary"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
             >
               <Building2 size={16} /> Add Apartments
             </button>
@@ -584,7 +613,10 @@ export default function CaredxDashboard() {
         )}
 
         {!summaryLoading && summary && (
-          <FinanceCharts trend={summary.trend || []} categoryBreakdown={summary.category_breakdown || []} />
+          <FinanceCharts
+            trend={summary.trend || []}
+            categoryBreakdown={summary.category_breakdown || []}
+          />
         )}
 
         {/* ============ LAB DATA ENTRY ============ */}
@@ -593,10 +625,16 @@ export default function CaredxDashboard() {
             <div className="section-header">
               <p className="section-title">Lab Data Entry</p>
               <div className="filter-actions">
-                <input ref={fileInputRef} type="file" accept=".xlsx,.xlsm" onChange={handleFileSelected} className="file-input-hidden" id="lab-import-input" />
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".xlsx,.xlsm"
+                  onChange={handleFileSelected}
+                  className="file-input-hidden"
+                  id="lab-import-input"
+                />
                 <button type="button" onClick={handleImportClick} disabled={importing} className="btn btn-secondary">
-                  <Upload size={16} />{" "}
-                  {importing ? "Importing..." : "Import Excel"}
+                  <Upload size={16} /> {importing ? "Importing..." : "Import Excel"}
                 </button>
               </div>
             </div>
@@ -658,25 +696,25 @@ export default function CaredxDashboard() {
         )}
       </main>
 
-      {/* ✅ FIX: Pass department and options to the forms */}
-      <CaredxLabEntryForm 
-        open={labFormOpen} 
-        onClose={() => setLabFormOpen(false)} 
-        onSaved={refetchAll} 
-        editingEntry={editingLabEntry} 
-        department="Caredx"
-        options={options} 
-      />
-      
-      <CaredxExpenseForm 
-        open={expenseFormOpen} 
-        onClose={() => setExpenseFormOpen(false)} 
-        onSaved={refetchAll} 
-        editingExpense={editingExpense} 
+      {/* ✅ FIX: await onSaved so the refetch always runs after the write */}
+      <CaredxLabEntryForm
+        open={labFormOpen}
+        onClose={() => setLabFormOpen(false)}
+        onSaved={async () => { await refetchAll(); }}
+        editingEntry={editingLabEntry}
         department="Caredx"
         options={options}
       />
-      
+
+      <CaredxExpenseForm
+        open={expenseFormOpen}
+        onClose={() => setExpenseFormOpen(false)}
+        onSaved={async () => { await refetchAll(); }}
+        editingExpense={editingExpense}
+        department="Caredx"
+        options={options}
+      />
+
       <ApartmentManagerModal
         open={showApartmentModal}
         onClose={() => setShowApartmentModal(false)}

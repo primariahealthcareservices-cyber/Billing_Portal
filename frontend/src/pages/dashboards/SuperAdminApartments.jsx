@@ -6,6 +6,7 @@ import api from "../../api/axios.js";
 import Navbar from "../../components/Navbar.jsx";
 
 const DEPT_FILTER_OPTIONS = ["Care Dx", "MedTech", "PCM", "Pharmacy", "IT Services"];
+const PER_PAGE = 20;
 
 export default function SuperAdminApartments({ onBack }) {
   const [apartments, setApartments] = useState([]);
@@ -13,6 +14,7 @@ export default function SuperAdminApartments({ onBack }) {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [deptFilter, setDeptFilter] = useState("");
+  const [page, setPage] = useState(1);
 
   const fetchApartments = async () => {
     setLoading(true);
@@ -49,6 +51,18 @@ export default function SuperAdminApartments({ onBack }) {
       (a.primaria_account_manager || "").toLowerCase().includes(term)
     );
   });
+
+  const totalPages = Math.max(1, Math.ceil(filteredApartments.length / PER_PAGE));
+  const currentPage = Math.min(page, totalPages);
+  const firstIndex = (currentPage - 1) * PER_PAGE;
+  const pageRows = filteredApartments.slice(firstIndex, firstIndex + PER_PAGE);
+
+  // Up to 5 page buttons around the current page
+  const windowStart = Math.max(1, Math.min(currentPage - 2, totalPages - 4));
+  const pageNumbers = Array.from(
+    { length: Math.min(5, totalPages) },
+    (_, i) => windowStart + i
+  );
 
   return (
     <div className="page">
@@ -112,14 +126,14 @@ export default function SuperAdminApartments({ onBack }) {
               type="text"
               placeholder="Search by account name, department, address, manager, owner..."
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
               className="form-control"
               style={{ paddingLeft: 36 }}
             />
           </div>
           <select
             value={deptFilter}
-            onChange={(e) => setDeptFilter(e.target.value)}
+            onChange={(e) => { setDeptFilter(e.target.value); setPage(1); }}
             className="form-control"
             style={{ maxWidth: 200 }}
           >
@@ -133,7 +147,7 @@ export default function SuperAdminApartments({ onBack }) {
         {/* ✅ COUNT DISPLAY */}
         {!loading && (
           <div style={{ marginBottom: 16, fontSize: 13, color: "#6b7280", paddingLeft: 4 }}>
-            Showing <strong>{filteredApartments.length}</strong> of <strong>{apartments.length}</strong> organization{apartments.length !== 1 ? "s" : ""}
+            Showing <strong>{filteredApartments.length ? `${firstIndex + 1}–${firstIndex + pageRows.length}` : 0}</strong> of <strong>{filteredApartments.length}</strong> organization{filteredApartments.length !== 1 ? "s" : ""}
             {searchTerm && ` (filtered by "${searchTerm}")`}
           </div>
         )}
@@ -158,9 +172,9 @@ export default function SuperAdminApartments({ onBack }) {
                 </tr>
               </thead>
               <tbody>
-                {filteredApartments.map((apt, idx) => (
+                {pageRows.map((apt, idx) => (
                   <tr key={apt.id}>
-                    <td>{idx + 1}</td>
+                    <td>{firstIndex + idx + 1}</td>
                     <td style={{ fontWeight: 600 }}>{apt.department_type || "—"}</td>
                     <td>{apt.organization_name}</td>
                     <td>{apt.organization_type || "—"}</td>
@@ -173,6 +187,33 @@ export default function SuperAdminApartments({ onBack }) {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {/* Pagination */}
+        {!loading && totalPages > 1 && (
+          <div
+            className="pagination"
+            style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 8, marginTop: 16, flexWrap: "wrap" }}
+          >
+            <button type="button" className="btn btn-secondary"
+              onClick={() => setPage(currentPage - 1)} disabled={currentPage === 1}>
+              Previous
+            </button>
+            {pageNumbers.map((p) => (
+              <button type="button" key={p}
+                className={`btn ${p === currentPage ? "btn-primary" : "btn-secondary"}`}
+                onClick={() => setPage(p)}>
+                {p}
+              </button>
+            ))}
+            <button type="button" className="btn btn-secondary"
+              onClick={() => setPage(currentPage + 1)} disabled={currentPage === totalPages}>
+              Next
+            </button>
+            <span style={{ fontSize: 13, color: "#6b7280" }}>
+              Page {currentPage} of {totalPages}
+            </span>
           </div>
         )}
       </main>

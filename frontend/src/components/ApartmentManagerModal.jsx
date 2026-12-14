@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   X, Plus, Pencil, Trash2, AlertCircle, ChevronLeft,
   Search, Building2, Users, FileText,
@@ -29,6 +29,31 @@ const emptyForm = () => ({
   transaction_owner: "",
 });
 
+const norm = (v) => String(v ?? "").trim().toLowerCase();
+
+// One physical place = same name + address + city, however many owners it has.
+const siteKey = (o) => [o.organization_name, o.address, o.city].map(norm).join("|");
+
+const uniqueSites = (list) => {
+  const seen = new Set();
+  return list.filter((item) => {
+    const key = siteKey(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
+// "Caredx" / "care dx" -> "Care Dx", so the saved value selects in the dropdown.
+const matchOption = (options, value) => {
+  const key = (v) => norm(v).replace(/[\s_-]/g, "");
+  return options.find((o) => key(o) === key(value)) || value || "";
+};
+
+// Keep a saved value selectable even if it is not in the fixed list.
+const withOption = (options, value) =>
+  value && !options.includes(value) ? [...options, value] : options;
+
 const Star = () => <span style={{ color: "red" }}>*</span>;
 
 const th = {
@@ -58,7 +83,7 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // views: 'menu' | 'organizations' | 'managers' | 'form'
+  // views: 'menu' | 'organizations' | 'owners' | 'form'
   const [view, setView] = useState("menu");
   const [returnView, setReturnView] = useState("organizations");
   const [editingId, setEditingId] = useState(null);
@@ -69,10 +94,12 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
   // ✅ State for custom Transaction Owner
   const [customTransactionOwner, setCustomTransactionOwner] = useState("");
 
-  // Account Manager search
-  const [managerSearch, setManagerSearch] = useState("");
-  const [showManagerList, setShowManagerList] = useState(false);
-  const [selectedManager, setSelectedManager] = useState("");
+  // Search boxes
+  const [orgSearch, setOrgSearch] = useState("");
+  const [ownerSearch, setOwnerSearch] = useState("");
+
+  // Ignores suggestion responses that arrive after a newer keystroke
+  const suggestRequest = useRef(0);
 
   // Patients overlay
   const [patientsOrg, setPatientsOrg] = useState(null);
@@ -99,8 +126,8 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
     setEditingId(null);
     setForm(emptyForm());
     setSuggestions([]);
-    setSelectedManager("");
-    setManagerSearch("");
+    setOrgSearch("");
+    setOwnerSearch("");
     setPatientsOrg(null);
     setCustomTransactionOwner("");
     fetchApartments();
@@ -110,42 +137,58 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
 
   /* ---------------- suggestions ---------------- */
 
+  const hideSuggestions = () => {
+    suggestRequest.current += 1;
+    setSuggestions([]);
+    setShowSuggestions(false);
+  };
+
   const handleNameChange = async (e) => {
     const val = e.target.value;
     setForm((prev) => ({ ...prev, organization_name: val }));
-    if (val.length >= 2) {
-      try {
-        const res = await api.get(`/apartments/suggestions`, { params: { q: val } });
-        setSuggestions(res.data.suggestions || []);
-        setShowSuggestions(true);
-      } catch {
-        setSuggestions([]);
-      }
-    } else {
-      setSuggestions([]);
-      setShowSuggestions(false);
+    // No suggestions while editing: picking one would overwrite the record.
+    if (editingId || val.trim().length < 2) {
+      hideSuggestions();
+      return;
+    }
+    const request = ++suggestRequest.current;
+    try {
+      const res = await api.get(`/apartments/suggestions`, { params: { q: val.trim() } });
+      if (request !== suggestRequest.current) return;
+      setSuggestions(uniqueSites(res.data.suggestions || []));
+      setShowSuggestions(true);
+    } catch {
+      if (request === suggestRequest.current) setSuggestions([]);
     }
   };
 
+  // Fill every saved detail EXCEPT the Transaction Owner.
   const selectSuggestion = (suggestion) => {
-    setForm((prev) => ({
-      ...prev,
-      organization_type: suggestion.organization_type || prev.organization_type,
+    // The suggestions API may not send every field, so fill gaps from the saved records.
+    const saved = apartments.find(
+      (a) =>
+        norm(a.organization_name) === norm(suggestion.organization_name) &&
+        (!suggestion.address || norm(a.address) === norm(suggestion.address)) &&
+        (!suggestion.city || norm(a.city) === norm(suggestion.city))
+    );
+    const pick = (field) => suggestion[field] || saved?.[field] || "";
+
+    setForm({
+      ...emptyForm(),
+      organization_type: pick("organization_type"),
       organization_name: suggestion.organization_name,
-      address: suggestion.address || prev.address,
-      city: suggestion.city || prev.city,
-      state: suggestion.state || prev.state,
-      phone_number: suggestion.phone_number || prev.phone_number,
-      // ✅ Auto-fill previously used values
-      // transaction_owner = "Primaria Account Manager" (FIXED) → auto-fill
-      department_type: suggestion.department_type || prev.department_type,
-      transaction_owner: suggestion.transaction_owner || prev.transaction_owner,
-      // ✅ Force "Transaction Owner" (VARYING) to be blank
-      // primaria_account_manager holds the varying value in the DB
+      address: pick("address"),
+      city: pick("city"),
+      state: pick("state"),
+      phone_number: pick("phone_number"),
+      department_type: matchOption(DEPT_TYPES, pick("department_type") || pick("department")),
+      // Shown as "Primaria Account Manager" (stays the same)
+      transaction_owner: pick("transaction_owner"),
+      // Shown as "Transaction Owner" (chosen fresh every time)
       primaria_account_manager: "",
-    }));
-    setCustomTransactionOwner(""); // Reset custom owner on new suggestion
-    setShowSuggestions(false);
+    });
+    setCustomTransactionOwner("");
+    hideSuggestions();
   };
 
   const onChange = (e) => setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
@@ -156,7 +199,7 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
     setReturnView(view === "form" ? "organizations" : view);
     setEditingId(null);
     setForm(emptyForm());
-    setSuggestions([]);
+    hideSuggestions();
     setCustomTransactionOwner("");
     setView("form");
   };
@@ -180,19 +223,19 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
       primaria_account_manager: isCustom
         ? "Others"
         : apt.primaria_account_manager || "",
-      department_type: apt.department_type || "",
+      department_type: matchOption(DEPT_TYPES, apt.department_type),
       transaction_owner: apt.transaction_owner || "",
     });
 
     setCustomTransactionOwner(isCustom ? apt.primaria_account_manager : "");
-    setSuggestions([]);
+    hideSuggestions();
     setView("form");
   };
 
   const cancelForm = () => {
     setEditingId(null);
     setForm(emptyForm());
-    setSuggestions([]);
+    hideSuggestions();
     setCustomTransactionOwner("");
     setView(returnView || "organizations");
   };
@@ -243,15 +286,15 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
       if (editingId) {
         const res = await api.put(`/apartments/${editingId}`, payload);
         toast.success(res.data?.message || "Updated.");
-        setApartments((prev) =>
-          prev.map((a) => (a.id === editingId ? res.data.apartment : a))
-        );
       } else {
         const res = await api.post("/apartments", payload);
         toast.success(res.data?.message || "Details saved successfully!");
-        setApartments((prev) => [res.data.apartment, ...prev]);
+        setOrgSearch(""); // so the new record is not hidden by an old search
       }
       cancelForm();
+      // Show the list exactly as the database now has it.
+      setView(editingId ? returnView || "organizations" : "organizations");
+      await fetchApartments();
     } catch (err) {
       const errs = err.response?.data?.errors;
       toast.error(
@@ -293,13 +336,23 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
 
   /* ---------------- derived data ---------------- */
 
-  const managerOptions = EMPLOYEES.filter((m) =>
-    m.toLowerCase().includes(managerSearch.toLowerCase())
+  // "Transaction Owner" is stored in primaria_account_manager
+  const ownerNames = [
+    ...new Set(apartments.map((a) => a.primaria_account_manager).filter(Boolean)),
+  ].sort((a, b) => a.localeCompare(b));
+
+  const ownerRows = apartments.filter(
+    (a) =>
+      a.primaria_account_manager &&
+      norm(a.primaria_account_manager).includes(norm(ownerSearch))
   );
-  // "Primaria Account Manager" = FIXED value, stored in transaction_owner
-  const managerRows = selectedManager
-    ? apartments.filter((a) => a.transaction_owner === selectedManager)
-    : [];
+
+  const orgRows = apartments.filter((a) =>
+    [
+      a.organization_name, a.organization_type, a.address, a.city, a.state,
+      a.phone_number, a.transaction_owner, a.primaria_account_manager, a.department,
+    ].some((value) => norm(value).includes(norm(orgSearch)))
+  );
 
   /* ---------------- renderers ---------------- */
 
@@ -330,8 +383,8 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
             ? `Patients — ${patientsOrg.organization_name}`
             : view === "organizations"
             ? "Registered Organizations"
-            : view === "managers"
-            ? "Account Managers"
+            : view === "owners"
+            ? "Transaction Owners"
             : view === "form"
             ? editingId
               ? "Edit Record"
@@ -364,16 +417,16 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
       </button>
       <button
         type="button"
-        onClick={() => setView("managers")}
+        onClick={() => setView("owners")}
         style={cardStyle}
       >
         <Users size={26} color="#4f46e5" />
         <div>
           <div style={{ fontWeight: 600, fontSize: 14 }}>
-            Account Managers
+            Transaction Owners
           </div>
           <div style={{ fontSize: 12, color: "#6b7280", marginTop: 2 }}>
-            View organizations assigned to each account manager
+            Search records by transaction owner
           </div>
         </div>
       </button>
@@ -465,6 +518,47 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
     </div>
   );
 
+  const renderSearch = ({ label, placeholder, value, onSearch, names }) => (
+    <div style={{ marginBottom: 14, maxWidth: 360 }}>
+      <label className="form-label">{label}</label>
+      <div style={{ position: "relative" }}>
+        <Search
+          size={14}
+          style={{ position: "absolute", left: 8, top: 10, color: "#9ca3af" }}
+        />
+        <input
+          value={value}
+          onChange={(e) => onSearch(e.target.value)}
+          placeholder={placeholder}
+          className="form-control"
+          style={{ paddingLeft: 26 }}
+          list={names ? "owner-names" : undefined}
+          autoComplete="off"
+        />
+        {names && (
+          <datalist id="owner-names">
+            {names.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+        )}
+      </div>
+    </div>
+  );
+
+  const renderResults = (rows, emptyText) =>
+    rows.length === 0 ? (
+      <p className="text-muted">{emptyText}</p>
+    ) : (
+      <>
+        <p style={{ fontSize: 12, color: "#6b7280", marginBottom: 8 }}>
+          {rows.length} record{rows.length === 1 ? "" : "s"}. Click any row to view its
+          registered patients.
+        </p>
+        {renderTable(rows)}
+      </>
+    );
+
   const renderOrganizations = () => {
     if (loading) return <p>Loading…</p>;
     if (apartments.length === 0) {
@@ -476,100 +570,37 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
     }
     return (
       <>
-        <p style={{ fontSize: 12, color: "#6b7280", marginBottom: 8 }}>
-          Click any row to view its registered patients.
-        </p>
-        {renderTable(apartments)}
+        {renderSearch({
+          label: "Search Organizations",
+          placeholder: "Name, city, phone, manager, owner…",
+          value: orgSearch,
+          onSearch: setOrgSearch,
+        })}
+        {renderResults(orgRows, "No organizations match your search.")}
       </>
     );
   };
 
-  const renderManagers = () => (
-    <div>
-      <div style={{ position: "relative", marginBottom: 14, maxWidth: 360 }}>
-        <label className="form-label">Search Primaria Account Manager</label>
-        <div style={{ position: "relative" }}>
-          <Search
-            size={14}
-            style={{ position: "absolute", left: 8, top: 10, color: "#9ca3af" }}
-          />
-          <input
-            value={managerSearch}
-            onChange={(e) => {
-              setManagerSearch(e.target.value);
-              setShowManagerList(true);
-            }}
-            onFocus={() => setShowManagerList(true)}
-            onBlur={() => setTimeout(() => setShowManagerList(false), 150)}
-            placeholder="Type a name…"
-            className="form-control"
-            style={{ paddingLeft: 26 }}
-          />
-        </div>
-        {showManagerList && managerOptions.length > 0 && (
-          <div
-            style={{
-              position: "absolute",
-              top: "100%",
-              left: 0,
-              right: 0,
-              background: "#fff",
-              border: "1px solid #ccc",
-              borderRadius: 4,
-              zIndex: 10,
-              maxHeight: 180,
-              overflowY: "auto",
-              boxShadow: "0 4px 6px rgba(0,0,0,0.1)",
-            }}
-          >
-            {managerOptions.map((m) => (
-              <div
-                key={m}
-                onClick={() => {
-                  setSelectedManager(m);
-                  setManagerSearch(m);
-                  setShowManagerList(false);
-                }}
-                style={{
-                  padding: "8px 12px",
-                  borderBottom: "1px solid #eee",
-                  cursor: "pointer",
-                  fontSize: 13,
-                }}
-              >
-                {m}
-              </div>
-            ))}
-          </div>
+  const renderOwners = () => {
+    if (loading) return <p>Loading…</p>;
+    return (
+      <>
+        {renderSearch({
+          label: "Search Transaction Owner",
+          placeholder: "Type a name…",
+          value: ownerSearch,
+          onSearch: setOwnerSearch,
+          names: ownerNames,
+        })}
+        {renderResults(
+          ownerRows,
+          ownerSearch
+            ? "No records for that transaction owner."
+            : "No records have a transaction owner yet."
         )}
-      </div>
-
-      {selectedManager ? (
-        <>
-          <h3 style={{ fontSize: 14, marginBottom: 8, color: "#6b7280" }}>
-            Organizations assigned to <strong>{selectedManager}</strong> (
-            {managerRows.length})
-          </h3>
-          {managerRows.length === 0 ? (
-            <p className="text-muted">
-              No organizations assigned to this manager.
-            </p>
-          ) : (
-            <>
-              <p style={{ fontSize: 12, color: "#6b7280", marginBottom: 8 }}>
-                Click any row to view its registered patients.
-              </p>
-              {renderTable(managerRows)}
-            </>
-          )}
-        </>
-      ) : (
-        <p className="text-muted">
-          Select an account manager to view their assigned organizations.
-        </p>
-      )}
-    </div>
-  );
+      </>
+    );
+  };
 
   const renderPatients = () => (
     <div>
@@ -642,7 +673,7 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
             required
           >
             <option value="">Select Type</option>
-            {ORG_TYPES.map((o) => (
+            {withOption(ORG_TYPES, form.organization_type).map((o) => (
               <option key={o} value={o}>
                 {o}
               </option>
@@ -657,7 +688,7 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
             name="organization_name"
             value={form.organization_name}
             onChange={handleNameChange}
-            onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
+            onBlur={() => setShowSuggestions(false)}
             className="form-control"
             required
             autoComplete="off"
@@ -681,7 +712,11 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
               {suggestions.map((s, i) => (
                 <div
                   key={i}
-                  onClick={() => selectSuggestion(s)}
+                  // mousedown fires before the input's blur closes the list
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    selectSuggestion(s);
+                  }}
                   style={{
                     padding: "8px 12px",
                     borderBottom: "1px solid #eee",
@@ -770,7 +805,7 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
             required
           >
             <option value="">Select Account Manager</option>
-            {EMPLOYEES.map((m) => (
+            {withOption(EMPLOYEES, form.transaction_owner).map((m) => (
               <option key={m} value={m}>
                 {m}
               </option>
@@ -789,7 +824,7 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
             required
           >
             <option value="">Select Department</option>
-            {DEPT_TYPES.map((d) => (
+            {withOption(DEPT_TYPES, form.department_type).map((d) => (
               <option key={d} value={d}>
                 {d}
               </option>
@@ -846,7 +881,7 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
     </form>
   );
 
-  const wide = view === "organizations" || view === "managers" || !!patientsOrg;
+  const wide = view === "organizations" || view === "owners" || !!patientsOrg;
 
   return (
     <div className="modal-overlay">
@@ -859,8 +894,8 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
             ? renderMenu()
             : view === "organizations"
             ? renderOrganizations()
-            : view === "managers"
-            ? renderManagers()
+            : view === "owners"
+            ? renderOwners()
             : renderForm()}
         </div>
         <div className="modal-footer">

@@ -223,6 +223,10 @@ export default function FinanceEntryForm({
     !isSalaryCategory &&
     !(isLabForm && isEverglades);
 
+  const showManagerField =
+    !isCapital && !isCorpusFundType && !isCorpusFundRestricted &&
+    !isLedger && !isSalaryCategory;
+
   const isEditingSalaryEntry =
     isSalaryCategory && !!(editingEntry && editingEntry.id !== undefined && editingEntry.id !== null);
 
@@ -876,6 +880,13 @@ export default function FinanceEntryForm({
           onChange={(e) => {
             setApartmentId(e.target.value);
             if (e.target.value !== "Others") setManualApartmentName("");
+            // transaction_owner holds the Account Manager. "Others" resets it.
+            const picked = apartments.find((a) => String(a.id) === e.target.value);
+            const manager = picked?.transaction_owner;
+            setForm((prev) => ({
+              ...prev,
+              employee_name: manager && manager !== "—" ? manager : "",
+            }));
           }}
           className="form-control"
           required
@@ -892,10 +903,13 @@ export default function FinanceEntryForm({
             const orgName = apt.organization_name || "—";
             const city = apt.city || "—";
             const dept = apt.department_type || apt.department || "—";
-            const owner = apt.transaction_owner || "—";
+            // transaction_owner holds the Account Manager;
+            // primaria_account_manager holds the Transaction Owner.
+            const manager = apt.transaction_owner || "—";
+            const owner = apt.primaria_account_manager || "—";
             return (
               <option key={apt.id} value={String(apt.id)}>
-                {orgName} — {city} (Dept: {dept}, Owner: {owner})
+                {orgName} — {city} (Dept: {dept}, Account Manager: {manager}, Transaction Owner: {owner})
               </option>
             );
           })}
@@ -906,6 +920,21 @@ export default function FinanceEntryForm({
                  onChange={(e) => setManualApartmentName(e.target.value)}
                  placeholder="Organization / Location Name"
                  className="form-control" style={{ marginTop: 8 }} required />
+        )}
+        {showManagerField && (
+          <div style={{ marginTop: 12 }}>
+            <label className="form-label">Account Manager <Star /></label>
+            <select name="employee_name" value={form.employee_name || ""}
+                    onChange={handleChange} className="form-control" required>
+              <option value="">Select account manager</option>
+              {(form.employee_name && !ACCOUNT_MANAGERS.includes(form.employee_name)
+                ? [...ACCOUNT_MANAGERS, form.employee_name]
+                : ACCOUNT_MANAGERS
+              ).map((name) => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </select>
+          </div>
         )}
       </div>
     );
@@ -1344,9 +1373,7 @@ export default function FinanceEntryForm({
     }
 
     if (showCategoryFields) {
-      if (categoryFieldConfig.showEmployeeName && !form.employee_name.trim()) {
-        toast.error(`Please enter ${categoryFieldConfig.labelName || "name"}.`); return;
-      }
+      
       if (categoryFieldConfig.showVehicleType && !form.vehicle_type.trim()) {
         toast.error(`Please enter ${categoryFieldConfig.labelVehicle || "vehicle type"}.`); return;
       }
@@ -1356,6 +1383,10 @@ export default function FinanceEntryForm({
       if (!form.remarks.trim()) {
         toast.error("Please enter the remarks."); return;
       }
+    }
+
+    if (showManagerField && !(form.employee_name || "").trim()) {
+      toast.error("Please select the account manager."); return;
     }
 
     const clientNameRequired =
@@ -1480,7 +1511,7 @@ export default function FinanceEntryForm({
         if (showCategoryFields) {
           formData.set(
             "employee_name",
-            categoryFieldConfig.showEmployeeName ? (form.employee_name || "") : ""
+            form.employee_name || ""
           );
           formData.set("purpose", form.purpose || "");
           formData.set("vehicle_type", form.vehicle_type || "");
@@ -1507,9 +1538,7 @@ export default function FinanceEntryForm({
         body.amount = requireItemsForCategory ? itemsTotalCalc : (parseFloat(form.amount) || 0);
         body.payment_type = getFinalPaymentType() || null;
         if (showCategoryFields) {
-          body.employee_name = categoryFieldConfig.showEmployeeName
-            ? (form.employee_name || null)
-            : null;
+          body.employee_name = form.employee_name || null;
           body.purpose = form.purpose || null;
           body.vehicle_type = form.vehicle_type || null;
           body.exec_department = form.exec_department || null;
@@ -1808,10 +1837,7 @@ export default function FinanceEntryForm({
     const req = isIncome ? <Star /> : "(optional)";
     const commission = Number(form.referral_amount) || 0;
     const cityFromAccount = !!selectedApartment?.city;
-    const managerOptions =
-      form.employee_name && !ACCOUNT_MANAGERS.includes(form.employee_name)
-        ? [...ACCOUNT_MANAGERS, form.employee_name]
-        : ACCOUNT_MANAGERS;
+    
 
     return (
       <>
@@ -1864,16 +1890,7 @@ export default function FinanceEntryForm({
                    readOnly={cityFromAccount} placeholder="e.g. Guntur"
                    className="form-control" required={!isEditingExisting} />
           </div>
-          <div className="form-group">
-            <label className="form-label">Account Manager <Star /></label>
-            <select name="employee_name" value={form.employee_name || ""}
-                    onChange={handleChange} className="form-control" required>
-              <option value="">Select account manager</option>
-              {managerOptions.map((name) => (
-                <option key={name} value={name}>{name}</option>
-              ))}
-            </select>
-          </div>
+          
         </div>
 
         <div className="form-row">
@@ -2046,19 +2063,7 @@ export default function FinanceEntryForm({
 
     return (
       <>
-        {config.showEmployeeName && (
-          <div className="form-group">
-            <label className="form-label">{config.labelName || "Name"} <Star /></label>
-            <input
-              name="employee_name"
-              value={form.employee_name || ""}
-              onChange={handleChange}
-              placeholder={`Enter ${config.labelName || "name"}`}
-              className="form-control"
-              required
-            />
-          </div>
-        )}
+        
 
         {isReferrals && (
           <div className="form-group">

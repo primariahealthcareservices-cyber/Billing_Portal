@@ -90,6 +90,7 @@ export default function FinanceTable({
   const isLabLayout = LAB_LAYOUT_DEPTS.includes(deptKey);
   const isFullLayout = FULL_LAYOUT_DEPTS.includes(deptKey);
   const showPatientTest = deptKey === "caredx";
+  const typeBeforeClient = isFullLayout; // MedTech, IT, IT Sales
 
   const [accountNames, setAccountNames] = useState({});
   useEffect(() => {
@@ -120,6 +121,7 @@ export default function FinanceTable({
       return (
         <tr>
           <th>Date</th>
+          {!showPatientTest && <th>Type</th>}
           {/* ✅ MOVED: Client Name / Patient Name before Category */}
           {!showPatientTest && <th>Client Name</th>}
           {showPatientTest && <th>Patient Name</th>}
@@ -157,8 +159,9 @@ export default function FinanceTable({
         <tr>
           <th>Date</th>
           {/* ✅ MOVED: Client Name before Type & Category */}
+          {typeBeforeClient && <th>Type</th>}
           {showClient && <th>Client Name</th>}
-          <th>Type</th>
+          {!typeBeforeClient && <th>Type</th>}
           <th>Category</th>
           <th>Account Manager</th>
           <th className="text-right">Amount</th>
@@ -233,7 +236,7 @@ export default function FinanceTable({
         <tr key={`${entry.id ?? "row"}-${idx}`}>
           <td style={{ whiteSpace: "nowrap" }}>{dateVal}</td>
           
-          {/* ✅ MOVED: Client Name / Patient Name before Category */}
+{!showPatientTest && <td>{entry.client_name || ex.client_name || entry.customer_name || "—"}</td>}          {/* ✅ MOVED: Client Name / Patient Name before Category */}
           {!showPatientTest && <td>{entry.client_name || ex.client_name || "—"}</td>}
           
           {showPatientTest && (
@@ -274,9 +277,9 @@ export default function FinanceTable({
           <td style={{ whiteSpace: "nowrap" }}>{dateVal}</td>
           
           {/* ✅ MOVED: Client Name before Type & Category */}
+          {typeBeforeClient && <td>{typeVal}</td>}
           {showClient && <td>{clientVal}</td>}
-          
-          <td>{typeVal}</td>
+          {!typeBeforeClient && <td>{typeVal}</td>}
           <td>{categoryVal}</td>
           <td>{empName}</td>
           <td className="text-right" style={{ fontWeight: 600 }}>

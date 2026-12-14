@@ -3,7 +3,7 @@ import React, { useEffect, useState, useCallback, useRef } from "react";
 import toast from "react-hot-toast";
 import {
   Users, TrendingUp, TrendingDown, Wallet,
-  Search, Upload, Download, RotateCcw, Eye,
+  Search, Upload, Download, RotateCcw, Eye, Pencil,
   Landmark, // Building2 removed from here as it's no longer used in this file
 } from "lucide-react";
 import {
@@ -15,6 +15,7 @@ import StatCards from "../../components/StatCards.jsx";
 import FinanceCharts from "../../components/FinanceCharts.jsx";
 import FinanceTable from "../../components/FinanceTable.jsx";
 import EntryViewModal from "../../components/EntryViewModal.jsx";
+import EntryEditModal from "../../components/EntryEditModal.jsx";
 import CopperBookPage from "../../components/CopperBookPage.jsx";
 import ThreeDChart from "../../components/ThreeDChart.jsx";
 import RemarkCell, { remarkCellStyle } from "../../components/RemarkCell.jsx";
@@ -367,6 +368,7 @@ export default function SuperAdminDashboard() {
   const fileInputRef = useRef(null);
 
   const [viewEntry, setViewEntry] = useState(null);
+  const [editTarget, setEditTarget] = useState(null);
   const [showCopperBook, setShowCopperBook] = useState(false);
   const [showTodo, setShowTodo] = useState(false);
 
@@ -644,6 +646,19 @@ export default function SuperAdminDashboard() {
       else fetchDeptData();
     } catch (err) { toast.error(err.response?.data?.message || "Failed to import the Excel file."); }
     finally { setImporting(false); }
+  };
+
+  // Which database table a row lives in. CareDx salary / corpus rows are
+  // FinanceEntry records that the API returns with a negative id.
+  const openEdit = (row, table) => {
+    let source = table || (row._type === "ledger" ? "ledger" : "finance");
+    if (source === "expense" && Number(row.id) < 0) source = "finance";
+    setEditTarget({ source, id: Math.abs(Number(row.id)), department: activeDept });
+  };
+
+  const handleEditSaved = () => {
+    setEditTarget(null);
+    fetchDeptData();
   };
 
   const currentDeptLabel = DEPARTMENTS_CONFIG.find(d => d.value === activeDept)?.label || activeDept;
@@ -1287,7 +1302,7 @@ export default function SuperAdminDashboard() {
                             <th className="text-right">Referral Commission</th>
                             <th>Referral Payment Type</th>
                             <th style={{ minWidth: remarkCellStyle.minWidth }}>Comments</th>
-                            <th>Actions</th>
+                            <th className="text-right">Actions</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1304,9 +1319,12 @@ export default function SuperAdminDashboard() {
                               <td className="text-right">{formatCurrency(e.referral_amount)}</td>
                               <td>{renderPaymentBadge(e.referral_payment_type)}</td>
                               <td style={remarkCellStyle}><RemarkCell text={e.expense_details || ""} /></td>
-                              <td>
+                              <td className="text-right" style={{ whiteSpace: "nowrap" }}>
                                 <button type="button" className="btn-icon" onClick={() => setViewEntry({ type: "lab", data: e })} title="View">
                                   <Eye size={15} />
+                                </button>
+                                <button type="button" className="btn-icon" onClick={() => openEdit(e, "lab")} title="Edit">
+                                  <Pencil size={15} />
                                 </button>
                               </td>
                             </tr>
@@ -1355,9 +1373,12 @@ export default function SuperAdminDashboard() {
                                     <td className="text-right">{e.salary_amount != null ? formatCurrency(e.salary_amount) : "—"}</td>
                                     <td className="text-right">{e.allowance_amount != null ? formatCurrency(e.allowance_amount) : "—"}</td>
                                     <td style={remarkCellStyle}><RemarkCell text={e.remarks || ""} /></td>
-                                    <td className="text-right">
+                                    <td className="text-right" style={{ whiteSpace: "nowrap" }}>
                                       <button type="button" className="btn-icon" onClick={() => setViewEntry({ type: "finance", data: e })} title="View">
                                         <Eye size={15} />
+                                      </button>
+                                      <button type="button" className="btn-icon" onClick={() => openEdit(e, "expense")} title="Edit">
+                                        <Pencil size={15} />
                                       </button>
                                     </td>
                                   </tr>
@@ -1399,6 +1420,7 @@ export default function SuperAdminDashboard() {
                                 data: e,
                               })
                             }
+                            onEdit={(e) => openEdit(e, "expense")}
                           />
                           {renderPagination()}
                         </>
@@ -1436,6 +1458,7 @@ export default function SuperAdminDashboard() {
   showEmployeeName={showEmployeeNameCol}   // ← this controls the Employee Name column
   showClientName={showClientNameCol}       // ← this controls the Client Name column
   onView={(entry) => setViewEntry({ type: "finance", data: entry })}
+  onEdit={(entry) => openEdit(entry)}
 />
                 )}
                 {renderPagination()}
@@ -1447,6 +1470,9 @@ export default function SuperAdminDashboard() {
 
       {viewEntry && (
         <EntryViewModal entry={viewEntry.data} type={viewEntry.type} onClose={() => setViewEntry(null)} />
+      )}
+      {editTarget && (
+        <EntryEditModal target={editTarget} onClose={() => setEditTarget(null)} onSaved={handleEditSaved} />
       )}
     </div>
   );

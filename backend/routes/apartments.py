@@ -1,9 +1,10 @@
 # backend/routes/apartments.py
 import hashlib
 from datetime import datetime
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import get_jwt_identity, jwt_required
-from sqlalchemy import or_
+from sqlalchemy import or_, func
+from sqlalchemy.exc import IntegrityError
 from models import db, Organization, OrganizationAssignment, User, FinanceEntry, CaredxLabEntry, CaredxExpense
 
 apartments_bp = Blueprint("apartments", __name__, url_prefix="/api/apartments")
@@ -20,6 +21,18 @@ def _validate(data, fields):
         if not (data.get(f) or "").strip():
             errors.append(f"{f.replace('_', ' ').title()} is required.")
     return errors
+
+
+def _same_text(column, value):
+    """Case-insensitive exact match (no % or _ wildcards, unlike ilike)."""
+    return func.lower(func.trim(column)) == value.strip().lower()
+
+
+def _database_rejected(exc):
+    db.session.rollback()
+    current_app.logger.exception("Organization save rejected by the database")
+    reason = str(exc.orig)
+    return jsonify({"message": f"The database rejected this record: {reason}"}), 409
 
 
 def _get_user_department(user_id):
@@ -100,8 +113,11 @@ def create_apartment():
 
     user_dept = _get_user_department(user_id)
 
+    # Reuse an organization only if it is the same place: name, address and city.
     org = Organization.query.filter(
-        Organization.organization_name.ilike(data["organization_name"])
+        _same_text(Organization.organization_name, data["organization_name"]),
+        _same_text(Organization.address, data["address"]),
+        _same_text(Organization.city, data["city"]),
     ).first()
     if not org:
         org = Organization(
@@ -113,10 +129,10 @@ def create_apartment():
             phone_number=data["phone_number"].strip(),
         )
         db.session.add(org)
-        db.session.flush()
-    else:
-        if not org.address and data.get("address"):
-            org.address = data["address"].strip()
+        try:
+            db.session.flush()
+        except IntegrityError as exc:
+            return _database_rejected(exc)
 
     assignment = OrganizationAssignment(
         organization_id=org.id,
@@ -128,7 +144,10 @@ def create_apartment():
         user_id=user_id,
     )
     db.session.add(assignment)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError as exc:
+        return _database_rejected(exc)
 
     return jsonify({
         "message": "Organization assignment saved!",

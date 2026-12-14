@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import toast from "react-hot-toast";
 import api from "../api/axios.js";
+import { ACCOUNT_MANAGERS } from "../constants/accountManagers.js";
 
 const today = () => {
   const date = new Date();
@@ -12,8 +13,7 @@ const today = () => {
   return `${year}-${month}-${day}`;
 };
 
-// Internal Primaria employees only. Add new joiners here.
-const ACCOUNT_MANAGERS = ["Chandu", "Kishore", "Kumar", "Mani", "Vali","Primaria"];
+
 
 const NUMERIC_FIELDS = [
   "total_amount_paid",
@@ -89,9 +89,7 @@ export default function CaredxLabEntryForm({ open, onClose, onSaved, editingEntr
         entry_date: editingEntry.entry_date || today(),
         patient_name: editingEntry.patient_name || "",
         test_name: editingEntry.test_name || "",
-        employee_name: ACCOUNT_MANAGERS.includes(editingEntry.employee_name)
-          ? editingEntry.employee_name
-          : "",
+        employee_name: editingEntry.employee_name || "",
         total_amount_paid:
           editingEntry.total_amount_paid != null ? String(editingEntry.total_amount_paid) : "",
         cash: editingEntry.cash != null ? String(editingEntry.cash) : "",
@@ -245,23 +243,7 @@ export default function CaredxLabEntryForm({ open, onClose, onSaved, editingEntr
                 required
               />
             </div>
-            <div className="form-group">
-              <label className="form-label">
-                Account Manager <span style={{ color: "red" }}>*</span>
-              </label>
-              <select
-                name="employee_name"
-                value={form.employee_name}
-                onChange={handleChange}
-                className="form-control"
-                required
-              >
-                <option value="">Select account manager</option>
-                {ACCOUNT_MANAGERS.map((name) => (
-                  <option key={name} value={name}>{name}</option>
-                ))}
-              </select>
-            </div>
+            
           </div>
 
           {/* ── account name ────────────────────────────────────────── */}
@@ -271,7 +253,13 @@ export default function CaredxLabEntryForm({ open, onClose, onSaved, editingEntr
             </label>
             <select
               value={apartmentId}
-              onChange={(e) => { setApartmentId(e.target.value); setManualName(""); }}
+              onChange={(e) => {
+                setApartmentId(e.target.value);
+                setManualName("");
+                // transaction_owner holds the Account Manager. "Others" resets it.
+                const picked = apartments.find((a) => String(a.id) === e.target.value);
+                setForm((prev) => ({ ...prev, employee_name: picked?.transaction_owner || "" }));
+              }}
               className="form-control"
               required
             >
@@ -297,6 +285,22 @@ export default function CaredxLabEntryForm({ open, onClose, onSaved, editingEntr
                 required
               />
             )}
+          </div>
+
+          <div className="form-group">
+            <label className="form-label">
+              Account Manager <span style={{ color: "red" }}>*</span>
+            </label>
+            <select name="employee_name" value={form.employee_name}
+                    onChange={handleChange} className="form-control" required>
+              <option value="">Select account manager</option>
+              {(form.employee_name && !ACCOUNT_MANAGERS.includes(form.employee_name)
+                ? [...ACCOUNT_MANAGERS, form.employee_name]
+                : ACCOUNT_MANAGERS
+              ).map((name) => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </select>
           </div>
 
           {/* ── patient + test ──────────────────────────────────────── */}

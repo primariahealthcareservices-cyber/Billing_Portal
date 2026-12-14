@@ -1,8 +1,10 @@
 # backend/routes/superadmin.py
 import io
 from datetime import datetime, date
-from flask import Blueprint, request, jsonify, send_file
+from decimal import Decimal, InvalidOperation
+from flask import Blueprint, request, jsonify, send_file, current_app
 from sqlalchemy import func, or_, and_, not_
+from sqlalchemy import types as sqltypes
 from flask_jwt_extended import get_jwt_identity
 
 from models import (
@@ -18,6 +20,7 @@ from excel_utils import (
     parse_finance_entries_workbook, build_finance_entries_workbook,
     parse_lab_entries_workbook, build_lab_entries_workbook,
 )
+from .table_columns import _match_table_columns
 
 superadmin_bp = Blueprint("superadmin", __name__, url_prefix="/api/admin")
 
@@ -912,6 +915,333 @@ def export_dept(dept):
         as_attachment=True,
         download_name=f"{dept}_entries_{start_date or 'all'}_to_{end_date or 'all'}.xlsx",
     )
+
+
+# ==========================================
+# Edit any entry — SuperAdmin (CEO)
+# ==========================================
+# Fields are read from the model's own columns, so new columns show up
+# in the edit form without further changes here.
+LOCKED_COLUMNS = {"id", "department", "created_at", "updated_at", "created_by", "updated_by"}
+PAYMENT_TYPES = ["UPI", "Cash", "Card", "Cheque", "NEFT", "Bank"]
+REQUIRED_FIELDS = {"entry_date", "expense_date", "entry_type", "amount", "total_amount", "total_amount_paid"}
+LONG_TEXT_FIELDS = {"remarks", "expense_details", "purpose", "address", "description"}
+# Shown in this order; any other column follows.
+FIELD_ORDER = [
+    "entry_date", "expense_date", "entry_type", "category", "revenue_type", "exec_department",
+    "client_name", "customer_name", "patient_name", "patient_place", "test_name",
+    "salary_amount", "allowance_amount", "amount", "total_amount", "total_amount_paid",
+    "paid", "balance", "paid_to_other_labs", "payment_type", "apartment_id",
+    "manual_apartment_name", "employee_name", "generated_by",
+    "referral_by", "referral_amount", "referral_payment_type",
+]
+FIELD_LABELS = {
+    "apartment_id": "Account Name",
+    "manual_apartment_name": "Account Name (manual)",
+    "employee_name": "Account Manager",
+    "exec_department": "Exec Department",
+    "gst_number": "GST Number",
+    "referral_by": "Referral Name",
+    "referral_amount": "Referral Commission",
+}
+
+
+def _edit_model(source):
+    if source == "finance":
+        return FinanceEntry
+    if source == "lab":
+        return CaredxLabEntry
+    if source == "expense":
+        return CaredxExpense
+    if source == "ledger":
+        return LEDGER_MODELS.get(request.args.get("department"))
+    return None
+
+
+def _flat_list(value):
+    if isinstance(value, dict):
+        return [item for group in value.values() for item in _flat_list(group)]
+    return list(value or [])
+
+
+def _field_options(name, source, row):
+    """Dropdown choices for a column, or None for a free input."""
+    if source == "finance":
+        dept = row.department
+    elif source == "ledger":
+        dept = request.args.get("department")
+    else:
+        dept = "Caredx"
+    config = DEPARTMENT_CONFIG.get(dept, {})
+
+    if name in ("payment_type", "referral_payment_type"):
+        choices = PAYMENT_TYPES
+    elif name == "entry_type":
+        choices = _flat_list(ENTRY_TYPES)
+    elif name == "category":
+        choices = _flat_list(config.get("categories"))
+        if source == "finance" and dept in LEDGER_MODELS:
+            # These department views hide their own salary rows (Corporate posts them).
+            choices = [c for c in choices if c != SALARY_CAT]
+    elif name == "revenue_type":
+        choices = _flat_list(config.get("revenue_types"))
+    elif name == "exec_department":
+        return [{"value": d, "label": dept_label(d)} for d in VALID_DEPARTMENTS]
+    elif name == "apartment_id":
+        rows = OrganizationAssignment.query.all()
+        # One organization can have several records, so name the owner too.
+        options = [
+            {"value": a.id, "label": " — ".join(filter(None, [
+                a.organization.organization_name,
+                getattr(a.organization, "city", None),
+                getattr(a, "primaria_account_manager", None),
+            ]))}
+            for a in rows if a.organization
+        ]
+        return sorted(options, key=lambda o: (o["label"] or "").lower())
+    else:
+        return None
+
+    if not choices:
+        return None
+    current = getattr(row, name, None)
+    if current and current not in choices:
+        choices = choices + [current]
+    return [{"value": c, "label": c} for c in choices]
+
+
+def _field_type(name, column_type):
+    if isinstance(column_type, sqltypes.Boolean):
+        return "boolean"
+    if isinstance(column_type, (sqltypes.Integer, sqltypes.Numeric)):
+        return "number"
+    if isinstance(column_type, sqltypes.Date):
+        return "date"
+    if isinstance(column_type, sqltypes.Text) or name in LONG_TEXT_FIELDS:
+        return "textarea"
+    return "text"
+
+
+def _json_value(value):
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    return value
+
+
+def _editable_columns(model):
+    result = {}
+    for column in model.__table__.columns:
+        name = column.key
+        if name in LOCKED_COLUMNS or column.primary_key:
+            continue
+        if column.foreign_keys and name != "apartment_id":
+            continue
+        if isinstance(column.type, (sqltypes.JSON, sqltypes.DateTime)):
+            continue
+        result[name] = column
+    return result
+
+
+def _extra_data(row):
+    value = getattr(row, "extra_data", None)
+    return value if isinstance(value, dict) else {}
+
+
+def _describe_fields(source, row):
+    columns = _editable_columns(type(row))
+    extra = _extra_data(row)
+    fields = []
+
+    for name, column in columns.items():
+        value = getattr(row, name)
+        if value is None and name in extra:
+            value = extra[name]
+        options = _field_options(name, source, row)
+        fields.append({
+            "name": name,
+            "label": FIELD_LABELS.get(name, name.replace("_", " ").title()),
+            "type": "select" if options is not None else _field_type(name, column.type),
+            "options": options,
+            "required": name in REQUIRED_FIELDS or (
+                not column.nullable and column.default is None
+                and isinstance(column.type, (sqltypes.Date, sqltypes.Numeric, sqltypes.Integer))
+            ),
+            "value": _json_value(value),
+        })
+
+    # Some departments keep client / test / referral details inside extra_data.
+    if "extra_data" in type(row).__table__.columns.keys():
+        keys = [k for k, v in extra.items() if not isinstance(v, (dict, list))]
+        if source == "finance" and row.department in ("Everglades", "PCM"):
+            keys += ["referral_by", "referral_amount", "referral_payment_type"]
+        for key in dict.fromkeys(keys):
+            if key in columns or key in LOCKED_COLUMNS or key.endswith("_id"):
+                continue
+            options = _field_options(key, source, row) if key == "referral_payment_type" else None
+            kind = "number" if key.endswith("amount") else "text"
+            fields.append({
+                "name": f"extra_data.{key}",
+                "label": FIELD_LABELS.get(key, key.replace("_", " ").title()),
+                "type": "select" if options is not None else kind,
+                "options": options,
+                "required": False,
+                "value": extra.get(key, getattr(row, key, None)),
+            })
+
+    def position(field):
+        key = field["name"].split(".")[-1]
+        return FIELD_ORDER.index(key) if key in FIELD_ORDER else len(FIELD_ORDER)
+
+    return _match_table_columns(source, row, sorted(fields, key=position))
+
+
+def _coerce(field, raw, column):
+    """Convert a submitted value to the column's Python type. Raises ValueError."""
+    label = field["label"]
+    text = "" if raw is None else str(raw).strip()
+
+    if field["type"] == "boolean":
+        return bool(raw)
+    if not text:
+        if field["required"]:
+            raise ValueError(f"{label} is required.")
+        if column is not None and not column.nullable:
+            if isinstance(column.type, (sqltypes.String, sqltypes.Text)):
+                return ""
+            raise ValueError(f"{label} cannot be empty.")
+        return None
+    if field["options"] is not None:
+        for option in field["options"]:
+            if str(option["value"]) == text:
+                return option["value"]
+        raise ValueError(f"{label}: '{text}' is not an allowed choice.")
+
+    column_type = column.type if column is not None else None
+    if field["type"] == "number":
+        try:
+            number = Decimal(text)
+        except InvalidOperation:
+            raise ValueError(f"{label} must be a number.")
+        if not number.is_finite() or number < 0:
+            raise ValueError(f"{label} must be zero or more.")
+        if column_type is None:
+            return float(number)
+        if isinstance(column_type, sqltypes.Integer):
+            if number != number.to_integral_value():
+                raise ValueError(f"{label} must be a whole number.")
+            return int(number)
+        return float(number) if isinstance(column_type, sqltypes.Float) else number
+    if field["type"] == "date":
+        parsed = _parse_date(text)
+        if not parsed:
+            raise ValueError(f"{label} is not a valid date.")
+        return parsed
+
+    limit = getattr(column_type, "length", None)
+    if limit and len(text) > limit:
+        raise ValueError(f"{label} is limited to {limit} characters.")
+    return text
+
+
+def _money(value):
+    return Decimal(str(value or 0))
+
+
+def _set_number(row, name, value):
+    column = type(row).__table__.columns[name]
+    setattr(row, name, float(value) if isinstance(column.type, sqltypes.Float) else value)
+
+
+def _sync_totals(source, row, changed):
+    """Keep stored totals consistent. Returns an error message or None."""
+    names = type(row).__table__.columns.keys()
+
+    if source == "ledger" and "balance" in names and {"total_amount", "paid"} & changed:
+        _set_number(row, "balance", _money(row.total_amount) - _money(row.paid))
+
+    if source == "finance" and row.category == SALARY_CAT and "salary_amount" in names:
+        breakdown = _money(row.salary_amount) + _money(row.allowance_amount)
+        if breakdown:
+            if {"salary_amount", "allowance_amount"} & changed:
+                _set_number(row, "amount", breakdown)
+            elif "amount" in changed and _money(row.amount) != breakdown:
+                return "For salary entries, change Salary or Allowance. Amount is their total."
+    return None
+
+
+@superadmin_bp.route("/entries/<string:source>/<int:entry_id>", methods=["GET"])
+@role_required("SuperAdmin")
+def get_entry_for_edit(source, entry_id):
+    model = _edit_model(source)
+    row = model.query.get(entry_id) if model else None
+    if not row:
+        return jsonify({"message": "Entry not found."}), 404
+
+    note = None
+    if source == "finance" and row.department == "Corporate" and row.exec_department not in (None, "", "Corporate"):
+        note = (
+            f"Posted by Corporate for {dept_label(row.exec_department)}. "
+            "Changes show in both places."
+        )
+    return jsonify({"fields": _describe_fields(source, row), "note": note}), 200
+
+
+@superadmin_bp.route("/entries/<string:source>/<int:entry_id>", methods=["PUT"])
+@role_required("SuperAdmin")
+def update_entry(source, entry_id):
+    model = _edit_model(source)
+    row = model.query.get(entry_id) if model else None
+    if not row:
+        return jsonify({"message": "Entry not found."}), 404
+
+    changes = (request.get_json(silent=True) or {}).get("changes")
+    if not isinstance(changes, dict) or not changes:
+        return jsonify({"message": "No changes supplied."}), 400
+
+    fields = {f["name"]: f for f in _describe_fields(source, row)}
+    columns = _editable_columns(model)
+    parsed, errors = {}, []
+    for name, raw in changes.items():
+        if name not in fields:
+            errors.append(f"{name} cannot be edited.")
+            continue
+        try:
+            parsed[name] = _coerce(fields[name], raw, columns.get(name))
+        except ValueError as exc:
+            errors.append(str(exc))
+    if errors:
+        return jsonify({"message": "Validation failed.", "errors": errors}), 400
+
+    before = {name: fields[name]["value"] for name in parsed}
+    extra = dict(_extra_data(row))
+    for name, value in parsed.items():
+        if name.startswith("extra_data."):
+            extra[name.split(".", 1)[1]] = value
+        else:
+            setattr(row, name, value)
+            if name in extra:
+                extra[name] = _json_value(value)
+
+    # A typed account name takes priority on screen, so clear it when an account is picked.
+    if parsed.get("apartment_id") and "manual_apartment_name" in columns and "manual_apartment_name" not in parsed:
+        row.manual_apartment_name = None
+    if extra != _extra_data(row):
+        row.extra_data = extra  # new dict so SQLAlchemy detects the change
+
+    problem = _sync_totals(source, row, set(parsed))
+    if problem:
+        db.session.rollback()
+        return jsonify({"message": problem, "errors": [problem]}), 400
+
+    db.session.commit()
+    current_app.logger.info(
+        "Entry edited by user %s: %s #%s before=%s after=%s",
+        get_jwt_identity(), source, entry_id, before,
+        {name: _json_value(value) for name, value in parsed.items()},
+    )
+    return jsonify({"message": "Entry updated."}), 200
 
 
 # ==========================================
