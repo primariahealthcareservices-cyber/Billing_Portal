@@ -13,9 +13,6 @@ DEPARTMENT = "Dental"
 CONFIG = DEPARTMENT_CONFIG[DEPARTMENT]
 CAPITAL_CATEGORIES = (
     "Equity Infusion",
-    "Partner Contribution",
-    "Asset Capitalization",
-    "Reserve Fund Transfer",
     "Other Capital",
 )
 
@@ -107,8 +104,9 @@ def _extract_apartment(data, errors):
     if apartment_id_raw not in (None, "", "Others", "null", "None"):
         try:
             apartment_id = int(apartment_id_raw)
-            # REMOVED user_id restriction: Now globally accessible
-            apt = Apartment.query.filter_by(id=apartment_id).first()
+            # ✅ FIX: the model is OrganizationAssignment, not Apartment.
+            # This is the exact same lookup that it.py uses.
+            apt = OrganizationAssignment.query.filter_by(id=apartment_id).first()
             if not apt:
                 errors.append("Selected organization not found.")
             else:
@@ -200,6 +198,8 @@ def create_entry():
     config = _config()
 
     entry_type = data.get("entry_type")
+    # ✅ FIX: cast JWT identity to int (it comes back as a string from the token).
+    user_id = int(get_jwt_identity())
 
     if entry_type == "Capital":
         errors = []
@@ -241,7 +241,7 @@ def create_entry():
             purpose=purpose,
             remarks=remarks,
             entry_date=entry_date,
-            created_by_id=get_jwt_identity(),
+            created_by_id=user_id,
             apartment_id=apartment_id,
             manual_apartment_name=manual_apartment_name,
         )
@@ -284,8 +284,6 @@ def create_entry():
     if errors:
         return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
-    user_id = get_jwt_identity()
-
     entry = FinanceEntry(
         department=DEPARTMENT,
         entry_type=entry_type,
@@ -324,7 +322,12 @@ def create_entry():
 @dental_bp.route("/entries/<int:entry_id>", methods=["PUT"])
 @role_required("Dental")
 def update_entry(entry_id):
-    entry = FinanceEntry.query.filter_by(id=entry_id, department=DEPARTMENT).first()
+    # ✅ FIX: scope matches list_entries(), so Corporate-posted rows
+    # (salary / corpus tagged exec_department="Dental") are editable too.
+    entry = FinanceEntry.query.filter(
+        FinanceEntry.id == entry_id,
+        _dept_clause(),
+    ).first()
     if not entry:
         return jsonify({"message": "Entry not found."}), 404
 
@@ -440,7 +443,11 @@ def update_entry(entry_id):
 @dental_bp.route("/entries/<int:entry_id>", methods=["DELETE"])
 @role_required("Dental")
 def delete_entry(entry_id):
-    entry = FinanceEntry.query.filter_by(id=entry_id, department=DEPARTMENT).first()
+    # ✅ FIX: same scope fix as update_entry().
+    entry = FinanceEntry.query.filter(
+        FinanceEntry.id == entry_id,
+        _dept_clause(),
+    ).first()
     if not entry:
         return jsonify({"message": "Entry not found."}), 404
     db.session.delete(entry)

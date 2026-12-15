@@ -1,6 +1,6 @@
 // frontend/src/components/FilterBar.jsx
 import React, { useEffect } from "react";
-import { Filter, Download, Plus, RefreshCw } from "lucide-react";
+import { Filter, Download, Plus, RefreshCw, Upload } from "lucide-react";
 
 const pad2 = (n) => String(n).padStart(2, "0");
 
@@ -41,10 +41,18 @@ export default function FilterBar({
   onQuarterChange,
   onYearChange,
 
-  // ✅ Transaction type filter (used by Corporate)
+  // Transaction type filter (used by Corporate)
   typeFilter,
   onTypeFilterChange,
   showTypeFilter = false,
+
+  // Excel import (used by PCM)
+  onImportClick,
+  importing = false,
+  supportsImport = false,
+
+  // Any extra buttons a parent wants to show in the actions area
+  extraActions = null,
 }) {
   // When quarter or year changes, recompute start/end dates
   useEffect(() => {
@@ -149,22 +157,35 @@ export default function FilterBar({
       )}
 
       <div className="filter-actions">
-        <button onClick={onApply} className="btn btn-primary">
-          <Filter size={16} /> Apply Filter
-        </button>
-        <button onClick={onReset} className="btn btn-secondary">
+        {onApply && (
+          <button type="button" onClick={onApply} className="btn btn-primary">
+            <Filter size={16} /> Apply Filter
+          </button>
+        )}
+        <button type="button" onClick={onReset} className="btn btn-secondary">
           <RefreshCw size={16} /> Reset
         </button>
         {onExport && (
-          <button onClick={onExport} className="btn btn-secondary">
+          <button type="button" onClick={onExport} className="btn btn-secondary">
             <Download size={16} /> {exportLabel}
           </button>
         )}
+        {supportsImport && onImportClick && (
+          <button
+            type="button"
+            onClick={onImportClick}
+            disabled={importing}
+            className="btn btn-secondary"
+          >
+            <Upload size={16} /> {importing ? "Importing..." : "Import Excel"}
+          </button>
+        )}
+        {extraActions}
       </div>
 
       {onAddNew && (
         <div className="filter-actions filter-actions--push">
-          <button onClick={onAddNew} className="btn btn-primary">
+          <button type="button" onClick={onAddNew} className="btn btn-primary">
             <Plus size={16} /> Add Entry
           </button>
         </div>

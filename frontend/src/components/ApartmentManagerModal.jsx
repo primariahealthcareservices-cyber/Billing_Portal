@@ -1,3 +1,4 @@
+// frontend/src/components/ApartmentManagerModal.jsx
 import React, { useEffect, useRef, useState } from "react";
 import {
   X, Plus, Pencil, Trash2, AlertCircle, ChevronLeft,
@@ -56,6 +57,12 @@ const withOption = (options, value) =>
 
 const Star = () => <span style={{ color: "red" }}>*</span>;
 
+// ✅ NEW: "—" is a display placeholder, never a real stored value.
+const cleanValue = (v) => {
+  const s = (v ?? "").toString().trim();
+  return s === "—" ? "" : s;
+};
+
 const th = {
   padding: "8px 10px",
   borderBottom: "1px solid #e5e7eb",
@@ -91,7 +98,7 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
   const [suggestions, setSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
 
-  // ✅ State for custom Transaction Owner
+  // State for custom Transaction Owner
   const [customTransactionOwner, setCustomTransactionOwner] = useState("");
 
   // Search boxes
@@ -164,7 +171,6 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
 
   // Fill every saved detail EXCEPT the Transaction Owner.
   const selectSuggestion = (suggestion) => {
-    // The suggestions API may not send every field, so fill gaps from the saved records.
     const saved = apartments.find(
       (a) =>
         norm(a.organization_name) === norm(suggestion.organization_name) &&
@@ -208,26 +214,23 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
     setReturnView(view === "form" ? "organizations" : view);
     setEditingId(apt.id);
 
-    // Check if the saved value is a custom one (not in the EMPLOYEES list)
-    const isCustom =
-      apt.primaria_account_manager &&
-      !EMPLOYEES.includes(apt.primaria_account_manager);
+    // ✅ FIX: treat the legacy "—" placeholder (and empty string) as empty.
+    const rawManager = cleanValue(apt.primaria_account_manager);
+    const isCustom = rawManager && !EMPLOYEES.includes(rawManager);
 
     setForm({
-      organization_type: apt.organization_type || "",
-      organization_name: apt.organization_name || "",
-      address: apt.address || "",
-      city: apt.city || "",
-      state: apt.state || "",
-      phone_number: apt.phone_number || "",
-      primaria_account_manager: isCustom
-        ? "Others"
-        : apt.primaria_account_manager || "",
-      department_type: matchOption(DEPT_TYPES, apt.department_type),
-      transaction_owner: apt.transaction_owner || "",
+      organization_type: cleanValue(apt.organization_type),
+      organization_name: cleanValue(apt.organization_name),
+      address: cleanValue(apt.address),
+      city: cleanValue(apt.city),
+      state: cleanValue(apt.state),
+      phone_number: cleanValue(apt.phone_number),
+      primaria_account_manager: isCustom ? "Others" : rawManager,
+      department_type: matchOption(DEPT_TYPES, cleanValue(apt.department_type)),
+      transaction_owner: cleanValue(apt.transaction_owner),
     });
 
-    setCustomTransactionOwner(isCustom ? apt.primaria_account_manager : "");
+    setCustomTransactionOwner(isCustom ? rawManager : "");
     hideSuggestions();
     setView("form");
   };
@@ -245,8 +248,7 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
   const handleSave = async (e) => {
     e.preventDefault();
 
-    // ✅ Transaction Owner (form.primaria_account_manager) removed from required list.
-    // Everything else stays mandatory.
+    // Transaction Owner (form.primaria_account_manager) is optional.
     const required = [
       "organization_type",
       "organization_name",
@@ -255,7 +257,7 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
       "state",
       "phone_number",
       "department_type",
-      "transaction_owner", // this is the "Primaria Account Manager" field (stays required)
+      "transaction_owner",
     ];
     for (const field of required) {
       if (!form[field]?.trim()) {
@@ -263,7 +265,6 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
       }
     }
 
-    // ✅ Only enforce custom name if user explicitly chose "Others"
     if (
       form.primaria_account_manager === "Others" &&
       !customTransactionOwner.trim()
@@ -273,12 +274,10 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
 
     setSaving(true);
     try {
-      // ✅ Prepare payload with custom owner if needed
       const payload = { ...form };
       if (payload.primaria_account_manager === "Others") {
         payload.primaria_account_manager = customTransactionOwner.trim();
       }
-      // If blank, send null so backend stores NULL instead of ""
       if (!payload.primaria_account_manager) {
         payload.primaria_account_manager = null;
       }
@@ -292,7 +291,6 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
         setOrgSearch(""); // so the new record is not hidden by an old search
       }
       cancelForm();
-      // Show the list exactly as the database now has it.
       setView(editingId ? returnView || "organizations" : "organizations");
       await fetchApartments();
     } catch (err) {
@@ -336,7 +334,6 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
 
   /* ---------------- derived data ---------------- */
 
-  // "Transaction Owner" is stored in primaria_account_manager
   const ownerNames = [
     ...new Set(apartments.map((a) => a.primaria_account_manager).filter(Boolean)),
   ].sort((a, b) => a.localeCompare(b));
@@ -479,17 +476,17 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
               title="Click to view registered patients"
             >
               <td style={td}>
-                <strong>{apt.organization_name}</strong>
+                <strong>{apt.organization_name || "—"}</strong>
               </td>
-              <td style={td}>{apt.organization_type}</td>
-              <td style={td}>{apt.address}</td>
-              <td style={td}>{apt.city}</td>
-              <td style={td}>{apt.state}</td>
-              <td style={td}>{apt.phone_number}</td>
-              {/* SWAP: Primaria Account Manager column shows the FIXED value (transaction_owner) */}
-              <td style={td}>{apt.transaction_owner}</td>
-              {/* SWAP: Transaction Owner column shows the VARYING value (primaria_account_manager) */}
-              <td style={td}>{apt.primaria_account_manager}</td>
+              <td style={td}>{apt.organization_type || "—"}</td>
+              <td style={td}>{apt.address || "—"}</td>
+              <td style={td}>{apt.city || "—"}</td>
+              <td style={td}>{apt.state || "—"}</td>
+              <td style={td}>{apt.phone_number || "—"}</td>
+              {/* Primaria Account Manager column shows the FIXED value (transaction_owner) */}
+              <td style={td}>{apt.transaction_owner || "—"}</td>
+              {/* Transaction Owner column shows the VARYING value (primaria_account_manager) */}
+              <td style={td}>{apt.primaria_account_manager || "—"}</td>
               <td style={td}>{apt.department || currentUserDepartment}</td>
               <td style={td} onClick={(e) => e.stopPropagation()}>
                 <div style={{ display: "flex", gap: 6 }}>
@@ -712,7 +709,6 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
               {suggestions.map((s, i) => (
                 <div
                   key={i}
-                  // mousedown fires before the input's blur closes the list
                   onMouseDown={(e) => {
                     e.preventDefault();
                     selectSuggestion(s);
@@ -796,7 +792,6 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
           <label className="form-label">
             Primaria Account Manager <Star />
           </label>
-          {/* SWAP: Label "Primaria Account Manager" edits form.transaction_owner (FIXED value) — still required */}
           <select
             name="transaction_owner"
             value={form.transaction_owner}
@@ -833,7 +828,7 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
         </div>
       </div>
 
-      {/* ✅ Transaction Owner is now OPTIONAL — no <Star />, no `required` on <select> */}
+      {/* Transaction Owner is optional */}
       <div className="form-group">
         <label className="form-label">Transaction Owner</label>
         <select
@@ -851,7 +846,6 @@ export default function ApartmentManagerModal({ open, onClose, currentUserDepart
           <option value="Others">Others</option>
         </select>
 
-        {/* Custom input — required only when "Others" is picked */}
         {form.primaria_account_manager === "Others" && (
           <input
             type="text"

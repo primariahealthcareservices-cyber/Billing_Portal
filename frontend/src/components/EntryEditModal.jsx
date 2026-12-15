@@ -1,5 +1,5 @@
 // frontend/src/components/EntryEditModal.jsx
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import { X } from "lucide-react";
 import api from "../api/axios.js";
@@ -10,6 +10,71 @@ const overlayStyle = {
 };
 const panelStyle = { width: "100%", maxWidth: 720, maxHeight: "90vh", overflowY: "auto", margin: 0 };
 const gridStyle = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12 };
+
+const PLACEHOLDER_LABELS = new Set(["—", "-", "", null, undefined]);
+
+/* ---------------------------------------------------------------
+   Dedupe fields by name AND dedupe each select's options.
+   Protects against any backend regression re-introducing duplicates.
+   --------------------------------------------------------------- */
+function sanitizeFields(list) {
+  const seenFields = new Set();
+  const result = [];
+  for (const f of list) {
+    if (seenFields.has(f.name)) continue;
+    seenFields.add(f.name);
+
+    if (f.type === "select" && Array.isArray(f.options)) {
+      const seenOpts = new Set();
+      result.push({
+        ...f,
+        options: f.options.filter((o) => {
+          const key = typeof o === "object" && o !== null ? o.value : o;
+          if (seenOpts.has(key)) return false;
+          seenOpts.add(key);
+          return true;
+        }),
+      });
+    } else {
+      result.push(f);
+    }
+  }
+  return result;
+}
+
+/* ---------------------------------------------------------------
+   ✅ Rename every "—" option to "Others/Individual" and make sure
+   an "Others/Individual" entry always exists. Used only for the
+   Account Name (apartment_id) field.
+   --------------------------------------------------------------- */
+function prepareApartmentOptions(options) {
+  if (!Array.isArray(options)) return [];
+  const result = [];
+  const seen = new Set();
+  let hasOthers = false;
+
+  for (const o of options) {
+    const v = typeof o === "object" && o !== null ? o.value : o;
+    const l = typeof o === "object" && o !== null ? o.label : o;
+
+    if (seen.has(v)) continue;
+    seen.add(v);
+
+    const labelStr = String(l ?? "").trim();
+    if (PLACEHOLDER_LABELS.has(labelStr)) {
+      hasOthers = true;
+      result.push({ value: v ?? "", label: "Others/Individual" });
+    } else {
+      result.push({ value: v, label: l });
+    }
+  }
+
+  if (!hasOthers) {
+    result.push({ value: "Others", label: "Others/Individual" });
+  }
+
+  return result;
+}
 
 export default function EntryEditModal({ target, onClose, onSaved }) {
   const { source, id, department } = target;
@@ -29,7 +94,8 @@ export default function EntryEditModal({ target, onClose, onSaved }) {
     api.get(url, { params: { department } })
       .then((res) => {
         if (cancelled) return;
-        const list = res.data.fields || [];
+        const raw = res.data.fields || [];
+        const list = sanitizeFields(raw);
         const start = Object.fromEntries(list.map((f) => [f.name, f.value ?? ""]));
         setFields(list);
         setValues(start);
@@ -45,13 +111,14 @@ export default function EntryEditModal({ target, onClose, onSaved }) {
     return () => { cancelled = true; };
   }, [url, department]);
 
+  const cleanFields = useMemo(() => sanitizeFields(fields), [fields]);
+
   const setValue = (name, value) => setValues((prev) => ({ ...prev, [name]: value }));
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    // Send only what was changed, so untouched columns are never overwritten.
     const changes = {};
-    fields.forEach((f) => {
+    cleanFields.forEach((f) => {
       if (String(values[f.name]) !== String(initial[f.name])) changes[f.name] = values[f.name];
     });
     if (!Object.keys(changes).length) { onClose(); return; }
@@ -78,14 +145,36 @@ export default function EntryEditModal({ target, onClose, onSaved }) {
       required: f.required,
       onChange: (e) => setValue(f.name, e.target.value),
     };
+
     if (f.type === "select") {
+      const isApartment = f.name === "apartment_id";
+      const opts = isApartment
+        ? prepareApartmentOptions(f.options || [])
+        : (f.options || []);
+      const hasEmptyOpt = opts.some((o) => {
+        const v = typeof o === "object" && o !== null ? o.value : o;
+        return v === "" || v == null;
+      });
+      const emptyLabel = isApartment ? "Others/Individual" : "—";
+
       return (
         <select {...common}>
-          {!f.required && <option value="">—</option>}
-          {f.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          {!f.required && !hasEmptyOpt && (
+            <option value="">{emptyLabel}</option>
+          )}
+          {opts.map((o) => {
+            const v = typeof o === "object" && o !== null ? o.value : o;
+            const l = typeof o === "object" && o !== null ? o.label : o;
+            return (
+              <option key={String(v ?? "")} value={v ?? ""}>
+                {l ?? ""}
+              </option>
+            );
+          })}
         </select>
       );
     }
+
     if (f.type === "boolean") {
       return (
         <input id={`edit-${f.name}`} type="checkbox" checked={!!values[f.name]}
@@ -112,7 +201,7 @@ export default function EntryEditModal({ target, onClose, onSaved }) {
           <form onSubmit={handleSubmit}>
             {note && <p style={{ fontSize: 13, color: "#92400e", marginTop: 0 }}>{note}</p>}
             <div style={gridStyle}>
-              {fields.map((f) => (
+              {cleanFields.map((f) => (
                 <div key={f.name} className="form-group"
                   style={{ marginBottom: 0, gridColumn: f.type === "textarea" ? "1 / -1" : undefined }}>
                   <label className="form-label" htmlFor={`edit-${f.name}`}>{f.label}</label>

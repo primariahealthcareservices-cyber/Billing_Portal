@@ -108,6 +108,10 @@ const EVERGLADES_PAYMENT_TYPES = ["UPI", "Cash", "UPI+Cash", "Bank", "NEFT"];
 // Departments (lower-case, no spaces) that use the patient / referral entry layout
 const LAB_FORM_DEPTS = ["caredx", "pcm", "everglades", "it", "itsales"];
 
+// ✅ NEW: every department that must show the Referral Name / Commission /
+// Payment Type fields (optional) in the edit form.
+const REFERRAL_FIELD_DEPTS = ["caredx", "pcm", "everglades", "it", "itsales", "medtech", "dental"];
+
 const STANDARD_CATEGORY_FIELDS = {
   "Salary & Payrolls": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
   "Referrals & Deposits": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
@@ -258,6 +262,9 @@ export default function FinanceEntryForm({
     !!options?.show_tax_invoice_number &&
     (requireItemsForCategory || !showCategoryFields);
 
+  // ✅ NEW: departments that must show the Referral fields in *any* form path.
+  const showReferralFields = REFERRAL_FIELD_DEPTS.includes(apiBase);
+
   const corpusDepartments = (
     options?.corpus_fund_departments ||
     (options?.exec_departments || []).filter((d) => d !== "Corporate")
@@ -382,9 +389,7 @@ export default function FinanceEntryForm({
           vehicle_type: "", team: "",
           purpose: entry.purpose || "",
           test_name: "",
-          referral_by: "",
-          referral_amount: "",
-          referral_payment_type: "",
+          referral_by: "", referral_amount: "", referral_payment_type: "",
           extra_data: entry.extra_data || null,
         });
         setOtherCategory("");
@@ -415,9 +420,7 @@ export default function FinanceEntryForm({
           vehicle_type: "", team: "",
           purpose: entry.purpose || "",
           test_name: "",
-          referral_by: "",
-          referral_amount: "",
-          referral_payment_type: "",
+          referral_by: "", referral_amount: "", referral_payment_type: "",
           extra_data: entry.extra_data || null,
         });
         setOtherCategory("");
@@ -428,7 +431,7 @@ export default function FinanceEntryForm({
         return;
       }
 
-      // ✅ FIX: unpack test_name / referral_* from extra_data when not present as columns
+      // unpack test_name / referral_* from extra_data when not present as columns
       const ex = entry.extra_data || {};
       setForm({
         entry_type: entry.entry_type || "Income",
@@ -461,7 +464,6 @@ export default function FinanceEntryForm({
         vehicle_type: entry.vehicle_type || "",
         team: entry.team || "",
         purpose: entry.purpose || "",
-        // ✅ FIX: prefer direct column, fall back to extra_data
         test_name: entry.test_name || ex.test_name || "",
         referral_by: entry.referral_by || ex.referral_by || "",
         referral_amount:
@@ -880,7 +882,6 @@ export default function FinanceEntryForm({
           onChange={(e) => {
             setApartmentId(e.target.value);
             if (e.target.value !== "Others") setManualApartmentName("");
-            // transaction_owner holds the Account Manager. "Others" resets it.
             const picked = apartments.find((a) => String(a.id) === e.target.value);
             const manager = picked?.transaction_owner;
             setForm((prev) => ({
@@ -903,8 +904,6 @@ export default function FinanceEntryForm({
             const orgName = apt.organization_name || "—";
             const city = apt.city || "—";
             const dept = apt.department_type || apt.department || "—";
-            // transaction_owner holds the Account Manager;
-            // primaria_account_manager holds the Transaction Owner.
             const manager = apt.transaction_owner || "—";
             const owner = apt.primaria_account_manager || "—";
             return (
@@ -1104,14 +1103,11 @@ export default function FinanceEntryForm({
     }
     if (!isEditingExisting && !cityValue.trim()) { toast.error("Please enter the city / town."); return; }
     if (!manager) { toast.error("Please select the account manager."); return; }
-    if (isIncome && !referral) { toast.error("Please enter the referral name."); return; }
-    if (isIncome && String(form.referral_amount).trim() === "") {
-      toast.error("Please enter the referral commission (0 if none)."); return;
-    }
+
+    // ✅ NEW: referral fields are OPTIONAL for every department on this form.
+    // Only validate that the commission is a non-negative number if it was typed.
     if (commission < 0) { toast.error("Referral commission cannot be negative."); return; }
-    if (!isEditingExisting && commission > 0 && !form.referral_payment_type) {
-      toast.error("Please select the referral payment type."); return;
-    }
+
     if (needsTravelType && !(form.vehicle_type || "").trim()) {
       toast.error("Please enter the travel type."); return;
     }
@@ -1134,8 +1130,8 @@ export default function FinanceEntryForm({
 
     const extra_data = {
       test_name: form.test_name || null,
-      referral_by: form.referral_by || null,
-      referral_amount: Number(form.referral_amount) || 0,
+      referral_by: referral || null,
+      referral_amount: commission,
       referral_payment_type: form.referral_payment_type || null,
     };
 
@@ -1150,7 +1146,7 @@ export default function FinanceEntryForm({
       amount,
       payment_type: getFinalPaymentType(),
       employee_name: manager,
-      referral_by: referral,
+      referral_by: referral || null,
       referral_amount: commission,
       referral_payment_type: form.referral_payment_type || "",
       remarks: comments,
@@ -1373,7 +1369,6 @@ export default function FinanceEntryForm({
     }
 
     if (showCategoryFields) {
-      
       if (categoryFieldConfig.showVehicleType && !form.vehicle_type.trim()) {
         toast.error(`Please enter ${categoryFieldConfig.labelVehicle || "vehicle type"}.`); return;
       }
@@ -1494,6 +1489,24 @@ export default function FinanceEntryForm({
         editingEntry && editingEntry.id !== undefined && editingEntry.id !== null;
       const useFormData = options.show_invoice || !!invoiceFile || removeInvoice;
 
+      // ✅ NEW: pack the referral fields into extra_data so the backend
+      // persists them for MedTech, Dental and any other department using
+      // this code path. Fields stay optional — blank values are omitted.
+      const referralPayload = {};
+      if ((form.referral_by || "").trim()) {
+        referralPayload.referral_by = form.referral_by.trim();
+      }
+      if (String(form.referral_amount || "").trim() !== "") {
+        referralPayload.referral_amount = Number(form.referral_amount) || 0;
+      }
+      if ((form.referral_payment_type || "").trim()) {
+        referralPayload.referral_payment_type = form.referral_payment_type.trim();
+      }
+      const extraDataJSON =
+        Object.keys(referralPayload).length > 0
+          ? JSON.stringify(referralPayload)
+          : null;
+
       if (useFormData) {
         const formData = new FormData();
         Object.keys(form).forEach((key) => {
@@ -1509,10 +1522,7 @@ export default function FinanceEntryForm({
           formData.set("manual_apartment_name", apt.manual_apartment_name);
         }
         if (showCategoryFields) {
-          formData.set(
-            "employee_name",
-            form.employee_name || ""
-          );
+          formData.set("employee_name", form.employee_name || "");
           formData.set("purpose", form.purpose || "");
           formData.set("vehicle_type", form.vehicle_type || "");
           formData.set("exec_department", form.exec_department || "");
@@ -1529,6 +1539,7 @@ export default function FinanceEntryForm({
         } else {
           formData.delete("gst_tax_percent");
         }
+        if (extraDataJSON) formData.set("extra_data", extraDataJSON);
         if (invoiceFile) formData.append("invoice", invoiceFile);
         if (removeInvoice && isEditing) formData.append("remove_invoice", "true");
         body = formData;
@@ -1561,6 +1572,14 @@ export default function FinanceEntryForm({
         } else {
           delete body.items;
         }
+        if (extraDataJSON) {
+          body.extra_data = extraDataJSON;
+        }
+        // The top-level referral fields aren't persisted by the API; they're
+        // only meaningful inside extra_data now.
+        delete body.referral_by;
+        delete body.referral_amount;
+        delete body.referral_payment_type;
         if (removeInvoice && isEditing) body.remove_invoice = "true";
       }
 
@@ -1832,12 +1851,42 @@ export default function FinanceEntryForm({
       </>
     );
   };
+
+  // ✅ NEW: shared Referral field block, used by every form path where the
+  // department needs optional referral columns. `compact` keeps it inline
+  // with the surrounding fields (used by the standard / category layouts).
+  const renderReferralFields = () => (
+    <>
+      <div className="form-row">
+        <div className="form-group" style={{ flex: 1 }}>
+          <label className="form-label">Referral Name (optional)</label>
+          <input name="referral_by" value={form.referral_by || ""} onChange={handleChange}
+                 placeholder="Name of referrer" className="form-control" />
+        </div>
+        <div className="form-group" style={{ flex: 1 }}>
+          <label className="form-label">Referral Commission (₹) (optional)</label>
+          <input type="number" step="0.01" min="0" name="referral_amount"
+                 value={form.referral_amount || ""} onChange={handleChange}
+                 placeholder="0.00" className="form-control" />
+        </div>
+      </div>
+      <div className="form-group">
+        <label className="form-label">Referral Payment Type (optional)</label>
+        <select name="referral_payment_type" value={form.referral_payment_type || ""}
+                onChange={handleChange} className="form-control">
+          <option value="">Select payment type</option>
+          {paymentTypes.filter((pt) => pt !== "Others").map((pt) => (
+            <option key={pt} value={pt}>{pt}</option>
+          ))}
+        </select>
+      </div>
+    </>
+  );
+
   const renderLabFields = () => {
     const isIncome = form.entry_type === "Income" && !isEditingExisting;
     const req = isIncome ? <Star /> : "(optional)";
-    const commission = Number(form.referral_amount) || 0;
     const cityFromAccount = !!selectedApartment?.city;
-    
 
     return (
       <>
@@ -1847,7 +1896,6 @@ export default function FinanceEntryForm({
                  onChange={handleChange} className="form-control" required />
         </div>
 
-        {/* ✅ ADDED: Client Name field for IT, IT Sales, PCM, Everglades */}
         {!isCareDx && (
           <div className="form-group">
             <label className="form-label">Client Name <Star /></label>
@@ -1890,29 +1938,27 @@ export default function FinanceEntryForm({
                    readOnly={cityFromAccount} placeholder="e.g. Guntur"
                    className="form-control" required={!isEditingExisting} />
           </div>
-          
         </div>
 
+        {/* ✅ OPTIONAL: referral fields are no longer required for any dept. */}
         <div className="form-row">
           <div className="form-group">
-            <label className="form-label">Referral Name {req}</label>
+            <label className="form-label">Referral Name (optional)</label>
             <input name="referral_by" value={form.referral_by || ""} onChange={handleChange}
-                   placeholder="Name of referrer" className="form-control" required={isIncome} />
+                   placeholder="Name of referrer" className="form-control" />
           </div>
           <div className="form-group">
-            <label className="form-label">Referral Commission (₹) {req}</label>
+            <label className="form-label">Referral Commission (₹) (optional)</label>
             <input type="number" step="0.01" min="0" name="referral_amount"
                    value={form.referral_amount || ""} onChange={handleChange}
-                   placeholder="0.00" className="form-control" required={isIncome} />
+                   placeholder="0.00" className="form-control" />
           </div>
         </div>
 
         <div className="form-group">
-          <label className="form-label">
-            Referral Payment Type {commission > 0 && !isEditingExisting ? <Star /> : "(if commission is paid)"}
-          </label>
+          <label className="form-label">Referral Payment Type (optional)</label>
           <select name="referral_payment_type" value={form.referral_payment_type || ""}
-                  onChange={handleChange} className="form-control" required={commission > 0 && !isEditingExisting}>
+                  onChange={handleChange} className="form-control">
             <option value="">Select payment type</option>
             {paymentTypes.filter((pt) => pt !== "Others").map((pt) => (
               <option key={pt} value={pt}>{pt}</option>
@@ -1962,6 +2008,7 @@ export default function FinanceEntryForm({
       </>
     );
   };
+
   const renderStandardFields = () => (
     <>
       {options.show_client_name && (
@@ -2046,6 +2093,8 @@ export default function FinanceEntryForm({
         </div>
       )}
 
+      {showReferralFields && renderReferralFields()}
+
       {renderInvoiceField()}
 
       <div className="form-group">
@@ -2063,8 +2112,6 @@ export default function FinanceEntryForm({
 
     return (
       <>
-        
-
         {isReferrals && (
           <div className="form-group">
             <label className="form-label">Client Name <Star /></label>
@@ -2166,6 +2213,10 @@ export default function FinanceEntryForm({
             />
           </div>
         )}
+
+        {/* ✅ NEW: optional referral fields for MedTech / Dental (and any
+            other department using the category-based layout). */}
+        {showReferralFields && renderReferralFields()}
 
         <div className="form-group">
           <label className="form-label">Remarks <Star /></label>
@@ -2497,6 +2548,8 @@ export default function FinanceEntryForm({
                          placeholder="e.g. 22AAAAA0000A1Z5" className="form-control" required />
                 </div>
               )}
+
+              {showReferralFields && renderReferralFields()}
 
               <div style={{ marginTop: 12, textAlign: "right" }}>
                 {options.show_gst_tax ? (

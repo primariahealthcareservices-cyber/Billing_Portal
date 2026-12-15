@@ -10,8 +10,6 @@ from models import db, Organization, OrganizationAssignment, User, FinanceEntry,
 apartments_bp = Blueprint("apartments", __name__, url_prefix="/api/apartments")
 
 REQUIRED_MASTER = ("organization_type", "organization_name", "address", "city", "state", "phone_number")
-# transaction_owner stays required (this is the "Primaria Account Manager" field in the UI)
-# primaria_account_manager is now OPTIONAL (this is the "Transaction Owner" field in the UI)
 REQUIRED_ASSIGNMENT = ("department_type", "transaction_owner")
 
 
@@ -41,21 +39,26 @@ def _get_user_department(user_id):
 
 
 def _safe_serialize(assignment):
-    """Safely extract data from both OrganizationAssignment and Organization."""
+    """Safely extract data from both OrganizationAssignment and Organization.
+
+    NOTE: nullable fields (owner / manager) are returned as "" instead of "—".
+    The frontend renders "—" when a value is empty; returning the literal "—"
+    here made `startEdit()` think the record had a custom (non-list) value.
+    """
     org = assignment.organization
     return {
         "id": assignment.id,
         "organization_id": assignment.organization_id,
-        "organization_name": org.organization_name if org else "—",
-        "organization_type": org.organization_type if org else "—",
-        "address": org.address if org else "—",
-        "city": org.city if org else "—",
-        "state": org.state if org else "—",
-        "phone_number": org.phone_number if org else "—",
+        "organization_name": org.organization_name if org and org.organization_name else "",
+        "organization_type": org.organization_type if org and org.organization_type else "",
+        "address": org.address if org and org.address else "",
+        "city": org.city if org and org.city else "",
+        "state": org.state if org and org.state else "",
+        "phone_number": org.phone_number if org and org.phone_number else "",
         "department": assignment.department,
-        "department_type": assignment.department_type or "—",
-        "primaria_account_manager": assignment.primaria_account_manager or "—",
-        "transaction_owner": assignment.transaction_owner or "—",
+        "department_type": assignment.department_type or "",
+        "primaria_account_manager": assignment.primaria_account_manager or "",
+        "transaction_owner": assignment.transaction_owner or "",
         "created_at": assignment.created_at.isoformat() if assignment.created_at else None,
     }
 
@@ -139,7 +142,7 @@ def create_apartment():
         department=user_dept,
         department_type=data["department_type"].strip(),
         transaction_owner=data["transaction_owner"].strip(),
-        # Transaction Owner (UI) → primaria_account_manager is now OPTIONAL
+        # Transaction Owner (UI) → primaria_account_manager is optional
         primaria_account_manager=(data.get("primaria_account_manager") or "").strip() or None,
         user_id=user_id,
     )
@@ -174,8 +177,7 @@ def update_apartment(apt_id):
     assignment.department_type = data["department_type"].strip()
     assignment.transaction_owner = data["transaction_owner"].strip()
 
-    # Transaction Owner (UI) → primaria_account_manager is OPTIONAL.
-    # Only update if the client sent the key; "" or null clears it.
+    # Optional — only update if the client sent the key; "" / null clears it.
     if "primaria_account_manager" in data:
         assignment.primaria_account_manager = (
             (data.get("primaria_account_manager") or "").strip() or None
@@ -183,6 +185,14 @@ def update_apartment(apt_id):
 
     org = assignment.organization
     if org:
+        # ✅ FIX: previously missing — these two were dropped on update,
+        # which is why editing the organization's name / type appeared to
+        # save ("Assignment updated") but the record never changed.
+        if "organization_type" in data:
+            org.organization_type = (data.get("organization_type") or "").strip()
+        if "organization_name" in data:
+            org.organization_name = (data.get("organization_name") or "").strip()
+
         if "address" in data:
             org.address = (data.get("address") or "").strip()
         if "city" in data:
@@ -192,7 +202,18 @@ def update_apartment(apt_id):
         if "phone_number" in data:
             org.phone_number = (data.get("phone_number") or "").strip()
 
-    db.session.commit()
+        # ✅ DEFENSIVE: if an edit makes this org look identical to another
+        # existing org (same name + address + city), we keep the update but
+        # flag it — the frontend's "reuse by name+address+city" logic on the
+        # next POST will hit this record, which is the intended behaviour.
+        # No extra DB work needed here; just be aware that duplicates can
+        # exist and both assignments will point at the same Organization.
+
+    try:
+        db.session.commit()
+    except IntegrityError as exc:
+        return _database_rejected(exc)
+
     return jsonify({
         "message": "Assignment updated.",
         "apartment": _safe_serialize(assignment),

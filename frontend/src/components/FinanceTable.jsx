@@ -7,16 +7,13 @@ import api from "../api/axios.js";
 const SALARY_CAT = "Salary & Payrolls";
 const REFERRAL_CAT = "Referrals & Deposits";
 
-// Fixed column sets per department
-const LAB_LAYOUT_DEPTS = ["caredx", "everglades", "pcm"];
-const FULL_LAYOUT_DEPTS = ["medtech", "it", "itsales"];
+const LAB_LAYOUT_DEPTS = ["caredx"];
+const FULL_LAYOUT_DEPTS = ["medtech", "it", "itsales", "pcm", "everglades", "dental"];
 
 const formatCurrency = (value) => {
   const n = Number(value || 0);
   return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
+    style: "currency", currency: "INR", maximumFractionDigits: 0,
   }).format(n);
 };
 
@@ -38,20 +35,36 @@ export const getClientName = (entry) => {
   if (!entry) return "—";
   if (entry.client_name) return entry.client_name;
   if (entry.extra_data?.client_name) return entry.extra_data.client_name;
-  if (entry.category === REFERRAL_CAT && entry.employee_name) {
-    return entry.employee_name;
-  }
+  if (entry.category === REFERRAL_CAT && entry.employee_name) return entry.employee_name;
   if (entry.employee_name) return entry.employee_name;
   if (entry.manual_apartment_name) return entry.manual_apartment_name;
   return "—";
 };
 
+export const getReferralName = (entry) => {
+  if (!entry) return "—";
+  const ex = entry.extra_data || {};
+  const name = entry.referral_by || ex.referral_by || entry.referral_name || ex.referral_name || "";
+  return (name || "").toString().trim() || "—";
+};
+
+// ✅ NEW: unified commission + payment type lookups (extra_data fallback).
+export const getReferralAmount = (entry) => {
+  if (!entry) return null;
+  const ex = entry.extra_data || {};
+  const v = entry.referral_amount ?? ex.referral_amount;
+  return v == null ? null : Number(v);
+};
+
+export const getReferralPaymentType = (entry) => {
+  if (!entry) return null;
+  const ex = entry.extra_data || {};
+  return entry.referral_payment_type || ex.referral_payment_type || null;
+};
+
 const paymentBadgeStyle = {
-  padding: "2px 8px",
-  borderRadius: "12px",
-  fontSize: "12px",
-  fontWeight: 600,
-  display: "inline-block",
+  padding: "2px 8px", borderRadius: "12px", fontSize: "12px",
+  fontWeight: 600, display: "inline-block",
 };
 
 const renderPaymentBadge = (pt) => {
@@ -65,44 +78,32 @@ const renderPaymentBadge = (pt) => {
     Bank: { backgroundColor: "#ede9fe", color: "#5b21b6" },
   };
   return (
-    <span
-      style={{
-        ...paymentBadgeStyle,
-        ...(palettes[pt] || { backgroundColor: "#f3f4f6", color: "#374151" }),
-      }}
-    >
+    <span style={{ ...paymentBadgeStyle, ...(palettes[pt] || { backgroundColor: "#f3f4f6", color: "#374151" }) }}>
       {pt}
     </span>
   );
 };
 
 export default function FinanceTable({
-  entries = [],
-  onView,
-  onEdit,
-  onDelete,
-  showEmployeeName = true,
-  showClientName = true,
-  currentDepartment,
-  administrationView = false,
+  entries = [], onView, onEdit, onDelete,
+  showEmployeeName = true, showClientName = true,
+  currentDepartment, administrationView = false,
 }) {
   const deptKey = String(currentDepartment || "").toLowerCase().replace(/\s/g, "");
   const isLabLayout = LAB_LAYOUT_DEPTS.includes(deptKey);
   const isFullLayout = FULL_LAYOUT_DEPTS.includes(deptKey);
   const showPatientTest = deptKey === "caredx";
-  const typeBeforeClient = isFullLayout; // MedTech, IT, IT Sales
+  const typeBeforeClient = isFullLayout;
 
   const [accountNames, setAccountNames] = useState({});
   useEffect(() => {
     if (!isLabLayout) return;
     let cancelled = false;
-    api.get("/apartments")
-      .then((res) => {
-        if (cancelled) return;
-        const list = res.data.apartments || [];
-        setAccountNames(Object.fromEntries(list.map((a) => [a.id, a.organization_name])));
-      })
-      .catch(() => {});
+    api.get("/apartments").then((res) => {
+      if (cancelled) return;
+      const list = res.data.apartments || [];
+      setAccountNames(Object.fromEntries(list.map((a) => [a.id, a.organization_name])));
+    }).catch(() => {});
     return () => { cancelled = true; };
   }, [isLabLayout]);
 
@@ -122,7 +123,6 @@ export default function FinanceTable({
         <tr>
           <th>Date</th>
           {!showPatientTest && <th>Type</th>}
-          {/* ✅ MOVED: Client Name / Patient Name before Category */}
           {!showPatientTest && <th>Client Name</th>}
           {showPatientTest && <th>Patient Name</th>}
           {showPatientTest && <th>Test</th>}
@@ -148,6 +148,7 @@ export default function FinanceTable({
           <th>Account Manager</th>
           <th className="text-right">Amount</th>
           <th>Payment Type</th>
+          <th>Referral Name</th>
           <th>Comments</th>
           <th className="text-right">Actions</th>
         </tr>
@@ -158,7 +159,6 @@ export default function FinanceTable({
       return (
         <tr>
           <th>Date</th>
-          {/* ✅ MOVED: Client Name before Type & Category */}
           {typeBeforeClient && <th>Type</th>}
           {showClient && <th>Client Name</th>}
           {!typeBeforeClient && <th>Type</th>}
@@ -166,7 +166,10 @@ export default function FinanceTable({
           <th>Account Manager</th>
           <th className="text-right">Amount</th>
           <th>Payment Type</th>
-          <th>Exec Dept</th>
+          {/* ✅ NEW: full referral column set */}
+          <th>Referral Name</th>
+          <th className="text-right">Referral Commission</th>
+          <th>Referral Payment Type</th>
           <th className="text-right">Salary</th>
           <th className="text-right">Allowance</th>
           <th>Comments</th>
@@ -178,7 +181,6 @@ export default function FinanceTable({
     return (
       <tr>
         <th>Date</th>
-        {/* ✅ MOVED: Client Name before Type & Category */}
         {showClientName && <th>Client Name</th>}
         <th>Type</th>
         <th>Category</th>
@@ -199,7 +201,9 @@ export default function FinanceTable({
     const categoryVal = salary ? SALARY_CAT : entry.category || "—";
     const empName = entry.employee_name || entry.generated_by || "—";
     const clientVal = getClientName(entry);
-    const execDept = entry.exec_department || currentDepartment || "—";
+    const referralNameVal = getReferralName(entry);
+    const referralAmountVal = getReferralAmount(entry);
+    const referralPaymentTypeVal = getReferralPaymentType(entry);
     const salaryAmt = salary ? entry.salary_amount : null;
     const allowanceAmt = salary ? entry.allowance_amount : null;
 
@@ -226,7 +230,6 @@ export default function FinanceTable({
 
     if (isLabLayout) {
       const ex = entry.extra_data || {};
-      
       const testName = entry.test_name || ex.test_name || "—";
       const referralBy = entry.referral_by || ex.referral_by || "—";
       const referralAmount = entry.referral_amount != null ? entry.referral_amount : ex.referral_amount;
@@ -235,20 +238,18 @@ export default function FinanceTable({
       return (
         <tr key={`${entry.id ?? "row"}-${idx}`}>
           <td style={{ whiteSpace: "nowrap" }}>{dateVal}</td>
-          
-{!showPatientTest && <td>{entry.client_name || ex.client_name || entry.customer_name || "—"}</td>}          {/* ✅ MOVED: Client Name / Patient Name before Category */}
-          {!showPatientTest && <td>{entry.client_name || ex.client_name || "—"}</td>}
-          
+          {!showPatientTest && <td>{entry.entry_type || ""}</td>}
+          {!showPatientTest && (
+            <td>{entry.client_name || ex.client_name || entry.customer_name || "—"}</td>
+          )}
           {showPatientTest && (
             <td>
               {entry.patient_name ||
                 (entry.entry_type === "Income" ? entry.client_name : "") ||
-                entry.customer_name ||
-                "—"}
+                entry.customer_name || "—"}
             </td>
           )}
           {showPatientTest && <td>{testName}</td>}
-          
           <td className="text-right" style={{ fontWeight: 600 }}>
             {formatCurrency(entry.amount ?? entry.total_amount_paid ?? entry.total_amount)}
           </td>
@@ -275,8 +276,6 @@ export default function FinanceTable({
       return (
         <tr key={entry.id ?? `row-${idx}`}>
           <td style={{ whiteSpace: "nowrap" }}>{dateVal}</td>
-          
-          {/* ✅ MOVED: Client Name before Type & Category */}
           {typeBeforeClient && <td>{typeVal}</td>}
           {showClient && <td>{clientVal}</td>}
           {!typeBeforeClient && <td>{typeVal}</td>}
@@ -286,22 +285,20 @@ export default function FinanceTable({
             {formatCurrency(entry.amount)}
           </td>
           <td>{renderPaymentBadge(entry.payment_type)}</td>
-          <td>{execDept}</td>
+          {/* ✅ NEW: full referral column set */}
+          <td>{referralNameVal}</td>
+          <td className="text-right">
+            {referralAmountVal != null ? formatCurrency(referralAmountVal) : "—"}
+          </td>
+          <td>{renderPaymentBadge(referralPaymentTypeVal)}</td>
           <td className="text-right">
             {salary && salaryAmt != null ? formatCurrency(salaryAmt) : "—"}
           </td>
           <td className="text-right">
             {salary && allowanceAmt != null ? formatCurrency(allowanceAmt) : "—"}
           </td>
-          <td
-            style={{
-              maxWidth: 260,
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-            title={entry.remarks || ""}
-          >
+          <td style={{ maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              title={entry.remarks || ""}>
             {entry.remarks || "—"}
           </td>
           {actionsCell}
@@ -312,10 +309,7 @@ export default function FinanceTable({
     return (
       <tr key={entry.id ?? `row-${idx}`}>
         <td style={{ whiteSpace: "nowrap" }}>{dateVal}</td>
-        
-        {/* ✅ MOVED: Client Name before Type & Category */}
         {showClientName && <td>{clientVal}</td>}
-        
         <td>{typeVal}</td>
         <td>{categoryVal}</td>
         {showEmployeeName && <td>{empName}</td>}
@@ -323,15 +317,8 @@ export default function FinanceTable({
           {formatCurrency(entry.amount)}
         </td>
         <td>{renderPaymentBadge(entry.payment_type)}</td>
-        <td
-          style={{
-            maxWidth: 260,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-          title={entry.remarks || ""}
-        >
+        <td style={{ maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            title={entry.remarks || ""}>
           {entry.remarks || "—"}
         </td>
         {actionsCell}
