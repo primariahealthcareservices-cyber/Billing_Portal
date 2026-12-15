@@ -13,10 +13,19 @@ const gridStyle = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minm
 
 const PLACEHOLDER_LABELS = new Set(["—", "-", "", null, undefined]);
 
-/* ---------------------------------------------------------------
-   Dedupe fields by name AND dedupe each select's options.
-   Protects against any backend regression re-introducing duplicates.
-   --------------------------------------------------------------- */
+/* Every value/label that means "no specific apartment" — collapsed to
+   the canonical empty value "". "Others", "Others/Individual",
+   "Individual", placeholder dashes, empty string, null/undefined. */
+const INDIVIDUAL_VALUES = new Set([
+  "", "others", "others/individual", "individual", "—", "-",
+]);
+
+function isIndividualValue(v) {
+  if (v === null || v === undefined) return true;
+  return INDIVIDUAL_VALUES.has(String(v).trim().toLowerCase());
+}
+
+/* Dedupe fields by name AND dedupe each select's options. */
 function sanitizeFields(list) {
   const seenFields = new Set();
   const result = [];
@@ -42,38 +51,44 @@ function sanitizeFields(list) {
   return result;
 }
 
-/* ---------------------------------------------------------------
-   ✅ Rename every "—" option to "Others/Individual" and make sure
-   an "Others/Individual" entry always exists. Used only for the
-   Account Name (apartment_id) field.
-   --------------------------------------------------------------- */
+/* Collapse all "Individual" aliases to a single {value:"", label:"Individual"}.
+   Every other option is kept as-is (deduped by value). */
 function prepareApartmentOptions(options) {
-  if (!Array.isArray(options)) return [];
+  if (!Array.isArray(options)) return [{ value: "", label: "Individual" }];
+
   const result = [];
   const seen = new Set();
-  let hasOthers = false;
+  let hasIndividual = false;
 
   for (const o of options) {
     const v = typeof o === "object" && o !== null ? o.value : o;
     const l = typeof o === "object" && o !== null ? o.label : o;
 
-    if (seen.has(v)) continue;
-    seen.add(v);
-
-    const labelStr = String(l ?? "").trim();
-    if (PLACEHOLDER_LABELS.has(labelStr)) {
-      hasOthers = true;
-      result.push({ value: v ?? "", label: "Others/Individual" });
-    } else {
-      result.push({ value: v, label: l });
+    if (isIndividualValue(v) || isIndividualValue(l)) {
+      if (!hasIndividual) {
+        hasIndividual = true;
+        result.push({ value: "", label: "Individual" });
+      }
+      continue;
     }
+
+    const key = String(v);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({ value: v, label: l });
   }
 
-  if (!hasOthers) {
-    result.push({ value: "Others", label: "Others/Individual" });
-  }
-
+  if (!hasIndividual) result.unshift({ value: "", label: "Individual" });
   return result;
+}
+
+/* When initialising `values` from the backend, canonicalise the
+   apartment_id so the <select> matches an option even when the
+   stored value is a legacy "Others" / "Others/Individual" / null. */
+function canonicaliseInitial(list, start) {
+  const apt = list.find((f) => f.name === "apartment_id");
+  if (apt && isIndividualValue(start.apartment_id)) start.apartment_id = "";
+  return start;
 }
 
 export default function EntryEditModal({ target, onClose, onSaved }) {
@@ -96,7 +111,10 @@ export default function EntryEditModal({ target, onClose, onSaved }) {
         if (cancelled) return;
         const raw = res.data.fields || [];
         const list = sanitizeFields(raw);
-        const start = Object.fromEntries(list.map((f) => [f.name, f.value ?? ""]));
+        const start = canonicaliseInitial(
+          list,
+          Object.fromEntries(list.map((f) => [f.name, f.value ?? ""])),
+        );
         setFields(list);
         setValues(start);
         setInitial(start);
@@ -155,14 +173,22 @@ export default function EntryEditModal({ target, onClose, onSaved }) {
         const v = typeof o === "object" && o !== null ? o.value : o;
         return v === "" || v == null;
       });
-      const emptyLabel = isApartment ? "Others/Individual" : "—";
+      const emptyLabel = isApartment ? "Individual" : "—";
+
+      // Required apartment fields must not offer the Individual choice.
+      const displayOpts = f.required && isApartment
+        ? opts.filter((o) => {
+            const v = typeof o === "object" && o !== null ? o.value : o;
+            return v !== "" && v != null;
+          })
+        : opts;
 
       return (
         <select {...common}>
           {!f.required && !hasEmptyOpt && (
             <option value="">{emptyLabel}</option>
           )}
-          {opts.map((o) => {
+          {displayOpts.map((o) => {
             const v = typeof o === "object" && o !== null ? o.value : o;
             const l = typeof o === "object" && o !== null ? o.label : o;
             return (

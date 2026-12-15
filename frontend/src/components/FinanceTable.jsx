@@ -48,7 +48,42 @@ export const getReferralName = (entry) => {
   return (name || "").toString().trim() || "—";
 };
 
-// ✅ NEW: unified commission + payment type lookups (extra_data fallback).
+// Any of these values means "no organization" → render as "Individual".
+// Matches the canonicalised value EntryEditModal sends on save ("")
+// plus any legacy values still in the DB from earlier bugs.
+const INDIVIDUAL_ALIASES = new Set([
+  "", "others", "others/individual", "individual", "—", "-",
+]);
+
+const isIndividualAlias = (v) => {
+  if (v === null || v === undefined) return true;
+  return INDIVIDUAL_ALIASES.has(String(v).trim().toLowerCase());
+};
+
+// ✅ UPDATED: Account name resolver — returns "Individual" when there
+// is no organization, and normalises legacy "Others" values to
+// "Individual" so the dashboard display is always consistent with
+// the edit modal (which shows "Individual").
+export const getAccountName = (entry, accountNames = {}) => {
+  if (!entry) return "Individual";
+
+  const direct = [
+    entry.apartment_name,
+    entry.manual_apartment_name,
+    entry.organization_name,
+  ];
+  for (const c of direct) {
+    if (c && !isIndividualAlias(c)) return c;
+  }
+
+  if (entry.apartment_id != null) {
+    const mapped = accountNames[entry.apartment_id];
+    if (mapped && !isIndividualAlias(mapped)) return mapped;
+  }
+
+  return "Individual";
+};
+
 export const getReferralAmount = (entry) => {
   if (!entry) return null;
   const ex = entry.extra_data || {};
@@ -97,7 +132,7 @@ export default function FinanceTable({
 
   const [accountNames, setAccountNames] = useState({});
   useEffect(() => {
-    if (!isLabLayout) return;
+    if (!isLabLayout && !isFullLayout) return;
     let cancelled = false;
     api.get("/apartments").then((res) => {
       if (cancelled) return;
@@ -105,7 +140,7 @@ export default function FinanceTable({
       setAccountNames(Object.fromEntries(list.map((a) => [a.id, a.organization_name])));
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [isLabLayout]);
+  }, [isLabLayout, isFullLayout]);
 
   if (!entries.length) {
     return <div className="card empty-state">No entries found.</div>;
@@ -163,10 +198,10 @@ export default function FinanceTable({
           {showClient && <th>Client Name</th>}
           {!typeBeforeClient && <th>Type</th>}
           <th>Category</th>
+          <th>Account name</th>
           <th>Account Manager</th>
           <th className="text-right">Amount</th>
           <th>Payment Type</th>
-          {/* ✅ NEW: full referral column set */}
           <th>Referral Name</th>
           <th className="text-right">Referral Commission</th>
           <th>Referral Payment Type</th>
@@ -206,6 +241,7 @@ export default function FinanceTable({
     const referralPaymentTypeVal = getReferralPaymentType(entry);
     const salaryAmt = salary ? entry.salary_amount : null;
     const allowanceAmt = salary ? entry.allowance_amount : null;
+    const accountNameVal = getAccountName(entry, accountNames);
 
     const actionsCell = (
       <td className="text-right" style={{ whiteSpace: "nowrap" }}>
@@ -254,10 +290,7 @@ export default function FinanceTable({
             {formatCurrency(entry.amount ?? entry.total_amount_paid ?? entry.total_amount)}
           </td>
           <td>{renderPaymentBadge(entry.payment_type)}</td>
-          <td>
-            {entry.apartment_name || entry.manual_apartment_name ||
-              entry.organization_name || accountNames[entry.apartment_id] || "—"}
-          </td>
+          <td>{accountNameVal}</td>
           <td>{entry.employee_name || "—"}</td>
           <td>{referralBy}</td>
           <td className="text-right">
@@ -280,12 +313,12 @@ export default function FinanceTable({
           {showClient && <td>{clientVal}</td>}
           {!typeBeforeClient && <td>{typeVal}</td>}
           <td>{categoryVal}</td>
+          <td>{accountNameVal}</td>
           <td>{empName}</td>
           <td className="text-right" style={{ fontWeight: 600 }}>
             {formatCurrency(entry.amount)}
           </td>
           <td>{renderPaymentBadge(entry.payment_type)}</td>
-          {/* ✅ NEW: full referral column set */}
           <td>{referralNameVal}</td>
           <td className="text-right">
             {referralAmountVal != null ? formatCurrency(referralAmountVal) : "—"}

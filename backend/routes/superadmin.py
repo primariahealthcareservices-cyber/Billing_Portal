@@ -3,7 +3,7 @@ import io
 from datetime import datetime, date
 from decimal import Decimal, InvalidOperation
 from flask import Blueprint, request, jsonify, send_file, current_app
-from sqlalchemy import func, or_, and_, not_
+from sqlalchemy import func, or_, and_, not_, exists
 from sqlalchemy import types as sqltypes
 from flask_jwt_extended import get_jwt_identity
 
@@ -113,6 +113,63 @@ def _entry_dict(e):
     return d
 
 
+def _account_name_search_clauses(model, like):
+    """OR-clauses that match Account name for `model`:
+         • model.manual_apartment_name (free-text fallback the user typed), OR
+         • model.apartment_id → OrganizationAssignment → Organization.organization_name
+    """
+    clauses = []
+    if hasattr(model, "manual_apartment_name"):
+        clauses.append(model.manual_apartment_name.ilike(like))
+    if hasattr(model, "apartment_id"):
+        clauses.append(
+            exists().where(and_(
+                OrganizationAssignment.id == model.apartment_id,
+                OrganizationAssignment.organization.has(
+                    Organization.organization_name.ilike(like)
+                ),
+            ))
+        )
+    return clauses
+
+
+def _finance_search_clauses(like):
+    clauses = [
+        FinanceEntry.remarks.ilike(like),
+        FinanceEntry.generated_by.ilike(like),
+        FinanceEntry.client_name.ilike(like),
+        FinanceEntry.patient_name.ilike(like),
+        FinanceEntry.patient_place.ilike(like),
+        FinanceEntry.gst_number.ilike(like),
+        FinanceEntry.category.ilike(like),
+        FinanceEntry.employee_name.ilike(like),
+    ]
+    clauses.extend(_account_name_search_clauses(FinanceEntry, like))
+    return clauses
+
+
+def _lab_search_clauses(like):
+    clauses = [
+        CaredxLabEntry.patient_name.ilike(like),
+        CaredxLabEntry.test_name.ilike(like),
+        CaredxLabEntry.employee_name.ilike(like),
+        CaredxLabEntry.referral_by.ilike(like),
+    ]
+    clauses.extend(_account_name_search_clauses(CaredxLabEntry, like))
+    return clauses
+
+
+def _caredx_expense_search_clauses(like):
+    clauses = [
+        CaredxExpense.category.ilike(like),
+        CaredxExpense.remarks.ilike(like),
+    ]
+    if hasattr(CaredxExpense, "employee_name"):
+        clauses.append(CaredxExpense.employee_name.ilike(like))
+    clauses.extend(_account_name_search_clauses(CaredxExpense, like))
+    return clauses
+
+
 @superadmin_bp.route("/roles", methods=["GET"])
 @role_required("SuperAdmin")
 def roles():
@@ -193,11 +250,14 @@ def team_stats():
     return jsonify({"total_members": total_members, "by_role": by_role}), 200
 
 
+# ✅ UPDATED: /overview now accepts `search` (Account name / Account manager / etc.)
 @superadmin_bp.route("/overview", methods=["GET"])
 @role_required("SuperAdmin")
 def overview():
     start_date = _parse_date(request.args.get("start_date"))
     end_date = _parse_date(request.args.get("end_date"))
+    search = (request.args.get("search") or "").strip()
+    search_like = f"%{search}%" if search else None
 
     total_members = User.query.count()
     active_members = User.query.filter_by(is_active=True).count()
@@ -210,6 +270,8 @@ def overview():
             query = query.filter(_dept_scope_filter(department))
         if start_date: query = query.filter(FinanceEntry.entry_date >= start_date)
         if end_date: query = query.filter(FinanceEntry.entry_date <= end_date)
+        if search_like:
+            query = query.filter(or_(*_finance_search_clauses(search_like)))
         return float(query.scalar())
 
     def sum_capital(start_date, end_date, department=None):
@@ -220,28 +282,38 @@ def overview():
             query = query.filter(FinanceEntry.department == department)
         if start_date: query = query.filter(FinanceEntry.entry_date >= start_date)
         if end_date: query = query.filter(FinanceEntry.entry_date <= end_date)
+        if search_like:
+            query = query.filter(or_(*_finance_search_clauses(search_like)))
         return float(query.scalar())
 
     def caredx_income(start_date, end_date):
         query = db.session.query(func.coalesce(func.sum(CaredxLabEntry.total_amount_paid), 0))
         if start_date: query = query.filter(CaredxLabEntry.entry_date >= start_date)
         if end_date: query = query.filter(CaredxLabEntry.entry_date <= end_date)
+        if search_like:
+            query = query.filter(or_(*_lab_search_clauses(search_like)))
         return float(query.scalar())
 
     def caredx_expenses(start_date, end_date):
         exp_query = db.session.query(func.coalesce(func.sum(CaredxExpense.amount), 0))
         if start_date: exp_query = exp_query.filter(CaredxExpense.expense_date >= start_date)
         if end_date: exp_query = exp_query.filter(CaredxExpense.expense_date <= end_date)
+        if search_like:
+            exp_query = exp_query.filter(or_(*_caredx_expense_search_clauses(search_like)))
         exp_total = float(exp_query.scalar())
 
         ref_query = db.session.query(func.coalesce(func.sum(CaredxLabEntry.referral_amount), 0))
         if start_date: ref_query = ref_query.filter(CaredxLabEntry.entry_date >= start_date)
         if end_date: ref_query = ref_query.filter(CaredxLabEntry.entry_date <= end_date)
+        if search_like:
+            ref_query = ref_query.filter(or_(*_lab_search_clauses(search_like)))
         ref_total = float(ref_query.scalar())
 
         other_labs_query = db.session.query(func.coalesce(func.sum(CaredxLabEntry.paid_to_other_labs), 0))
         if start_date: other_labs_query = other_labs_query.filter(CaredxLabEntry.entry_date >= start_date)
         if end_date: other_labs_query = other_labs_query.filter(CaredxLabEntry.entry_date <= end_date)
+        if search_like:
+            other_labs_query = other_labs_query.filter(or_(*_lab_search_clauses(search_like)))
         other_labs_total = float(other_labs_query.scalar())
 
         salary_query = db.session.query(func.coalesce(func.sum(FinanceEntry.amount), 0)).filter(
@@ -253,6 +325,8 @@ def overview():
         )
         if start_date: salary_query = salary_query.filter(FinanceEntry.entry_date >= start_date)
         if end_date: salary_query = salary_query.filter(FinanceEntry.entry_date <= end_date)
+        if search_like:
+            salary_query = salary_query.filter(or_(*_finance_search_clauses(search_like)))
 
         return exp_total + ref_total + other_labs_total + float(salary_query.scalar())
 
@@ -260,6 +334,14 @@ def overview():
         q = db.session.query(func.coalesce(func.sum(model.total_amount), 0))
         if start_date: q = q.filter(model.entry_date >= start_date)
         if end_date: q = q.filter(model.entry_date <= end_date)
+        if search_like:
+            ledger_clauses = []
+            if hasattr(model, "customer_name"):
+                ledger_clauses.append(model.customer_name.ilike(search_like))
+            if hasattr(model, "remarks"):
+                ledger_clauses.append(model.remarks.ilike(search_like))
+            if ledger_clauses:
+                q = q.filter(or_(*ledger_clauses))
         return float(q.scalar())
 
     by_department = []
@@ -333,18 +415,7 @@ def _get_ledger_dept_entries(dept):
     if category: base_query = base_query.filter(FinanceEntry.category == category)
     if search:
         like = f"%{search}%"
-        base_query = base_query.filter(
-            or_(
-                FinanceEntry.remarks.ilike(like),
-                FinanceEntry.generated_by.ilike(like),
-                FinanceEntry.client_name.ilike(like),
-                FinanceEntry.patient_name.ilike(like),
-                FinanceEntry.patient_place.ilike(like),
-                FinanceEntry.gst_number.ilike(like),
-                FinanceEntry.category.ilike(like),
-                FinanceEntry.employee_name.ilike(like),
-            )
-        )
+        base_query = base_query.filter(or_(*_finance_search_clauses(like)))
     finance_entries = base_query.order_by(
         FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()
     ).all()
@@ -362,13 +433,7 @@ def _get_ledger_dept_entries(dept):
         if end_date: posted_query = posted_query.filter(FinanceEntry.entry_date <= end_date)
         if search:
             like = f"%{search}%"
-            posted_query = posted_query.filter(
-                or_(
-                    FinanceEntry.remarks.ilike(like),
-                    FinanceEntry.employee_name.ilike(like),
-                    FinanceEntry.category.ilike(like),
-                )
-            )
+            posted_query = posted_query.filter(or_(*_finance_search_clauses(like)))
         posted_entries = posted_query.order_by(
             FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()
         ).all()
@@ -577,14 +642,7 @@ def _get_caredx_entries_and_summary(for_summary=False):
         if end_date: lab_query = lab_query.filter(CaredxLabEntry.entry_date <= end_date)
         if search:
             like = f"%{search}%"
-            lab_query = lab_query.filter(
-                or_(
-                    CaredxLabEntry.patient_name.ilike(like),
-                    CaredxLabEntry.test_name.ilike(like),
-                    CaredxLabEntry.employee_name.ilike(like),
-                    CaredxLabEntry.referral_by.ilike(like),
-                )
-            )
+            lab_query = lab_query.filter(or_(*_lab_search_clauses(like)))
         lab_entries = lab_query.order_by(
             CaredxLabEntry.entry_date.desc(), CaredxLabEntry.id.desc()
         ).all()
@@ -595,9 +653,7 @@ def _get_caredx_entries_and_summary(for_summary=False):
         if end_date: exp_query = exp_query.filter(CaredxExpense.expense_date <= end_date)
         if search:
             like = f"%{search}%"
-            exp_query = exp_query.filter(
-                or_(CaredxExpense.category.ilike(like), CaredxExpense.remarks.ilike(like))
-            )
+            exp_query = exp_query.filter(or_(*_caredx_expense_search_clauses(like)))
         if category: exp_query = exp_query.filter(CaredxExpense.category == category)
         caredx_expenses = exp_query.order_by(
             CaredxExpense.expense_date.desc(), CaredxExpense.id.desc()
@@ -622,9 +678,7 @@ def _get_caredx_entries_and_summary(for_summary=False):
             if end_date: salary_query = salary_query.filter(FinanceEntry.entry_date <= end_date)
             if search:
                 like = f"%{search}%"
-                salary_query = salary_query.filter(
-                    or_(FinanceEntry.employee_name.ilike(like), FinanceEntry.remarks.ilike(like))
-                )
+                salary_query = salary_query.filter(or_(*_finance_search_clauses(like)))
             salary_entries = salary_query.order_by(
                 FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()
             ).all()
@@ -637,7 +691,6 @@ def _get_caredx_entries_and_summary(for_summary=False):
                     who = s.employee_name or "employee"
                     row_remarks = f"Salary for {who} - {s.remarks or ''}".rstrip(" -")
 
-                # ✅ FIX: Safely check if assignment and organization exist
                 apt_name = None
                 if s.assignment and s.assignment.organization:
                     apt_name = s.assignment.organization.organization_name
@@ -813,18 +866,7 @@ def dept_entries(dept):
         )
     if search:
         like = f"%{search}%"
-        q = q.filter(
-            or_(
-                FinanceEntry.remarks.ilike(like),
-                FinanceEntry.generated_by.ilike(like),
-                FinanceEntry.client_name.ilike(like),
-                FinanceEntry.patient_name.ilike(like),
-                FinanceEntry.patient_place.ilike(like),
-                FinanceEntry.gst_number.ilike(like),
-                FinanceEntry.category.ilike(like),
-                FinanceEntry.employee_name.ilike(like),
-            )
-        )
+        q = q.filter(or_(*_finance_search_clauses(like)))
 
     total = q.count()
     total_pages = (total + per_page - 1) // per_page if total > 0 else 0
@@ -920,13 +962,10 @@ def export_dept(dept):
 # ==========================================
 # Edit any entry — SuperAdmin (CEO)
 # ==========================================
-# Fields are read from the model's own columns, so new columns show up
-# in the edit form without further changes here.
 LOCKED_COLUMNS = {"id", "department", "created_at", "updated_at", "created_by", "updated_by"}
 PAYMENT_TYPES = ["UPI", "Cash", "Card", "Cheque", "NEFT", "Bank"]
 REQUIRED_FIELDS = {"entry_date", "expense_date", "entry_type", "amount", "total_amount", "total_amount_paid"}
 LONG_TEXT_FIELDS = {"remarks", "expense_details", "purpose", "address", "description"}
-# Shown in this order; any other column follows.
 FIELD_ORDER = [
     "entry_date", "expense_date", "entry_type", "category", "revenue_type", "exec_department",
     "client_name", "customer_name", "patient_name", "patient_place", "test_name",
@@ -981,7 +1020,6 @@ def _field_options(name, source, row):
     elif name == "category":
         choices = _flat_list(config.get("categories"))
         if source == "finance" and dept in LEDGER_MODELS:
-            # These department views hide their own salary rows (Corporate posts them).
             choices = [c for c in choices if c != SALARY_CAT]
     elif name == "revenue_type":
         choices = _flat_list(config.get("revenue_types"))
@@ -989,7 +1027,6 @@ def _field_options(name, source, row):
         return [{"value": d, "label": dept_label(d)} for d in VALID_DEPARTMENTS]
     elif name == "apartment_id":
         rows = OrganizationAssignment.query.all()
-        # One organization can have several records, so name the owner too.
         options = [
             {"value": a.id, "label": " — ".join(filter(None, [
                 a.organization.organization_name,
@@ -1071,7 +1108,6 @@ def _describe_fields(source, row):
             "value": _json_value(value),
         })
 
-    # Some departments keep client / test / referral details inside extra_data.
     if "extra_data" in type(row).__table__.columns.keys():
         keys = [k for k, v in extra.items() if not isinstance(v, (dict, list))]
         if source == "finance" and row.department in ("Everglades", "PCM"):
@@ -1224,11 +1260,10 @@ def update_entry(source, entry_id):
             if name in extra:
                 extra[name] = _json_value(value)
 
-    # A typed account name takes priority on screen, so clear it when an account is picked.
     if parsed.get("apartment_id") and "manual_apartment_name" in columns and "manual_apartment_name" not in parsed:
         row.manual_apartment_name = None
     if extra != _extra_data(row):
-        row.extra_data = extra  # new dict so SQLAlchemy detects the change
+        row.extra_data = extra
 
     problem = _sync_totals(source, row, set(parsed))
     if problem:
@@ -1247,24 +1282,13 @@ def update_entry(source, entry_id):
 # ==========================================
 # Apartments module — SuperAdmin view
 # ==========================================
-def _pick_attr(obj, *names, default=None):
-    """Return the first non-None attribute from obj across candidate names."""
-    for name in names:
-        val = getattr(obj, name, None)
-        if val is not None:
-            return val
-    return default
-
-
 @superadmin_bp.route("/apartments", methods=["GET"])
 @role_required("SuperAdmin")
 def list_apartments():
     department = (request.args.get("department") or "").strip()
 
     query = OrganizationAssignment.query
-    
     if department:
-        # ✅ FIX: Check BOTH department and department_type to handle "Care Dx" vs "Caredx"
         query = query.filter(
             or_(
                 OrganizationAssignment.department_type.ilike(department),
@@ -1282,11 +1306,9 @@ def list_apartments():
     for assignment in assignments:
         org = assignment.organization
         if not org:
-            continue # Skip orphaned records
-        
+            continue
         patients = []
 
-        # 1. Fetch CareDx Lab Entries
         lab_entries = (
             CaredxLabEntry.query
             .filter(CaredxLabEntry.apartment_id == assignment.id)
@@ -1303,7 +1325,6 @@ def list_apartments():
                 "status": "Registered",
             })
 
-        # 2. Fetch Standard Finance Entries
         fin_entries = (
             FinanceEntry.query
             .filter(FinanceEntry.apartment_id == assignment.id)
@@ -1349,7 +1370,6 @@ def list_apartments():
     return jsonify({
         "apartments": apartments_payload,
         "summary": {
-            # ✅ FIX: Use len(apartments_payload) instead of len(assignments)
             "total_apartments": len(apartments_payload),
             "total_patients": total_patients,
             "total_amount": total_amount,

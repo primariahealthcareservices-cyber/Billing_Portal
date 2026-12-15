@@ -4,7 +4,7 @@ import toast from "react-hot-toast";
 import {
   Users, TrendingUp, TrendingDown, Wallet,
   Search, Upload, Download, RotateCcw, Eye, Pencil,
-  Landmark, // Building2 removed from here as it's no longer used in this file
+  Landmark,
 } from "lucide-react";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
@@ -22,8 +22,6 @@ import RemarkCell, { remarkCellStyle } from "../../components/RemarkCell.jsx";
 import api from "../../api/axios.js";
 import TodoListPage from "./TodoListPage";
 import SuperAdminApartments from "./SuperAdminApartments";
-
-// ... (Keep all your constants and helpers exactly as they are: DEPARTMENTS_CONFIG, SUB_DEPARTMENTS, SUB_DEPT_TO_MAIN, etc.) ...
 
 // ===================== CONSTANTS =====================
 const DEPARTMENTS_CONFIG = [
@@ -371,8 +369,6 @@ export default function SuperAdminDashboard() {
   const [editTarget, setEditTarget] = useState(null);
   const [showCopperBook, setShowCopperBook] = useState(false);
   const [showTodo, setShowTodo] = useState(false);
-
-  // State for navigating to the Apartments page
   const [showApartmentsPage, setShowApartmentsPage] = useState(false);
 
   // ===================== FETCH FUNCTIONS =====================
@@ -384,10 +380,13 @@ export default function SuperAdminDashboard() {
     } catch { toast.error("Failed to load department options."); }
   }, []);
 
-  const fetchOverview = useCallback(async (start, end) => {
+  // ✅ UPDATED: accept search term for Overview too
+  const fetchOverview = useCallback(async (start, end, search) => {
     setLoading(true);
     try {
-      const res = await api.get("/admin/overview", { params: { start_date: start, end_date: end } });
+      const params = { start_date: start, end_date: end };
+      if (search && search.trim()) params.search = search.trim();
+      const res = await api.get("/admin/overview", { params });
       setOverview(res.data);
     } catch { toast.error("Failed to load admin overview."); }
     finally { setLoading(false); }
@@ -543,8 +542,9 @@ export default function SuperAdminDashboard() {
   useEffect(() => { setPage(1); }, [startDate, endDate, searchTerm, selectedCategory]);
   useEffect(() => { fetchOptions(activeDept); }, [activeDept, fetchOptions]);
 
+  // ✅ UPDATED: pass searchTerm to Overview as well
   useEffect(() => {
-    if (activeDept === "overview") fetchOverview(startDate, endDate);
+    if (activeDept === "overview") fetchOverview(startDate, endDate, searchTerm);
     else if (activeDept === "SalesEnterprise") fetchOverview(startDate, endDate);
     else fetchDeptData();
   }, [activeDept, startDate, endDate, selectedCategory, page, perPage, searchTerm]);
@@ -642,14 +642,12 @@ export default function SuperAdminDashboard() {
       const { imported, errors } = res.data;
       if (imported > 0) toast.success(`Imported ${imported} entr${imported === 1 ? "y" : "ies"} into ${activeDept}.`);
       if (errors && errors.length) toast.error(`${errors.length} row(s) skipped — check the sheet formatting.`);
-      if (activeDept === "overview") fetchOverview(startDate, endDate);
+      if (activeDept === "overview") fetchOverview(startDate, endDate, searchTerm);
       else fetchDeptData();
     } catch (err) { toast.error(err.response?.data?.message || "Failed to import the Excel file."); }
     finally { setImporting(false); }
   };
 
-  // Which database table a row lives in. CareDx salary / corpus rows are
-  // FinanceEntry records that the API returns with a negative id.
   const openEdit = (row, table) => {
     let source = table || (row._type === "ledger" ? "ledger" : "finance");
     if (source === "expense" && Number(row.id) < 0) source = "finance";
@@ -669,10 +667,10 @@ export default function SuperAdminDashboard() {
   const isSalaryCategory = selectedCategory === SALARY_LABEL;
 
   const showEmployeeNameCol =
-  isSalaryCategory ||
-  isAdminView ||
-  activeDept === "PCM" ||
-  activeDept === "Everglades";
+    isSalaryCategory ||
+    isAdminView ||
+    activeDept === "PCM" ||
+    activeDept === "Everglades";
 
   const showClientNameCol = !isSalaryCategory && !isAdminView;
 
@@ -877,7 +875,7 @@ export default function SuperAdminDashboard() {
           title="CEO Governance Dashboard"
           roleColor="#7c3aed"
           onCopperBook={() => { setShowTodo(false); setShowCopperBook(true); }}
-          onOrganizations={() => { setShowTodo(false); setShowApartmentsPage(true); }} // ✅ Added here
+          onOrganizations={() => { setShowTodo(false); setShowApartmentsPage(true); }}
         />
         <main className="page-main">
           <div style={{ marginBottom: 12 }}>
@@ -891,7 +889,6 @@ export default function SuperAdminDashboard() {
     );
   }
 
-  // <-- RENDER APARTMENTS PAGE -->
   if (showApartmentsPage) {
     return <SuperAdminApartments onBack={() => setShowApartmentsPage(false)} />;
   }
@@ -903,7 +900,7 @@ export default function SuperAdminDashboard() {
         roleColor="#7c3aed"
         onCopperBook={() => setShowCopperBook(true)}
         onTodoList={() => setShowTodo(true)}
-        onOrganizations={() => setShowApartmentsPage(true)} // ✅ Added here
+        onOrganizations={() => setShowApartmentsPage(true)}
       />
 
       <main className="page-main">
@@ -997,17 +994,26 @@ export default function SuperAdminDashboard() {
             <RotateCcw size={15} /> Reset
           </button>
 
-          {/* ✅ REMOVED THE APARTMENTS BUTTON FROM HERE */}
+          {/* ✅ UPDATED: Quick Search now visible on Overview AND every department (hidden only on SalesEnterprise) */}
+          {activeDept !== "SalesEnterprise" && (
+            <div className="form-group" style={{ marginBottom: 0, flex: 1, minWidth: 200 }}>
+              <label className="form-label">Quick Search</label>
+              <div style={{ position: "relative" }}>
+                <Search size={15} style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", opacity: 0.5 }} />
+                <input
+                  className="form-control"
+                  style={{ paddingLeft: 32 }}
+                  placeholder="Search account name, account manager, patient, description, purpose..."
+                  value={draftSearchTerm}
+                  onChange={(e) => setDraftSearchTerm(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") handleApplyFilters(); }}
+                />
+              </div>
+            </div>
+          )}
 
           {activeDept !== "overview" && activeDept !== "SalesEnterprise" && (
             <>
-              <div className="form-group" style={{ marginBottom: 0, flex: 1, minWidth: 200 }}>
-                <label className="form-label">Quick Search</label>
-                <div style={{ position: "relative" }}>
-                  <Search size={15} style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", opacity: 0.5 }} />
-                  <input className="form-control" style={{ paddingLeft: 32 }} placeholder="Name, description, purpose, patient, employee..." value={draftSearchTerm} onChange={(e) => setDraftSearchTerm(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") handleApplyFilters(); }} />
-                </div>
-              </div>
               <button type="button" onClick={handleExportExcel} className="btn btn-secondary">
                 <Download size={15} /> Export Excel
               </button>
@@ -1313,7 +1319,7 @@ export default function SuperAdminDashboard() {
                               <td>{e.test_name}</td>
                               <td className="text-right" style={{ fontWeight: 600 }}>{formatCurrency(e.total_amount_paid)}</td>
                               <td>{renderPaymentBadge(e.payment_type)}</td>
-                              <td>{e.apartment_name || e.manual_apartment_name || "—"}</td>
+                              <td>{e.apartment_name || e.manual_apartment_name || "Individual"}</td>
                               <td>{e.employee_name || "—"}</td>
                               <td>{e.referral_by || "—"}</td>
                               <td className="text-right">{formatCurrency(e.referral_amount)}</td>
@@ -1452,14 +1458,14 @@ export default function SuperAdminDashboard() {
                   </div>
                 ) : (
                   <FinanceTable
-  entries={filteredDeptEntries.map(withExecLabel)}
-  currentDepartment={activeDept}
-  administrationView={isAdminView}
-  showEmployeeName={showEmployeeNameCol}   // ← this controls the Employee Name column
-  showClientName={showClientNameCol}       // ← this controls the Client Name column
-  onView={(entry) => setViewEntry({ type: "finance", data: entry })}
-  onEdit={(entry) => openEdit(entry)}
-/>
+                    entries={filteredDeptEntries.map(withExecLabel)}
+                    currentDepartment={activeDept}
+                    administrationView={isAdminView}
+                    showEmployeeName={showEmployeeNameCol}
+                    showClientName={showClientNameCol}
+                    onView={(entry) => setViewEntry({ type: "finance", data: entry })}
+                    onEdit={(entry) => openEdit(entry)}
+                  />
                 )}
                 {renderPagination()}
               </div>
