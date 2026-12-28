@@ -116,7 +116,8 @@ def _entry_dict(e):
 def _account_name_search_clauses(model, like):
     """OR-clauses that match Account name for `model`:
          • model.manual_apartment_name (free-text fallback the user typed), OR
-         • model.apartment_id → OrganizationAssignment → Organization.organization_name
+         • model.apartment_id → OrganizationAssignment → Organization.organization_name, OR
+         • model.apartment_id → OrganizationAssignment.primaria_account_manager
     """
     clauses = []
     if hasattr(model, "manual_apartment_name"):
@@ -125,8 +126,11 @@ def _account_name_search_clauses(model, like):
         clauses.append(
             exists().where(and_(
                 OrganizationAssignment.id == model.apartment_id,
-                OrganizationAssignment.organization.has(
-                    Organization.organization_name.ilike(like)
+                or_(
+                    OrganizationAssignment.organization.has(
+                        Organization.organization_name.ilike(like)
+                    ),
+                    OrganizationAssignment.primaria_account_manager.ilike(like),
                 ),
             ))
         )
@@ -492,6 +496,8 @@ def _get_ledger_dept_summary(dept):
     start_date = _parse_date(request.args.get("start_date"))
     end_date = _parse_date(request.args.get("end_date"))
     category = (request.args.get("category") or "").strip()
+    search = (request.args.get("search") or "").strip()
+    like = f"%{search}%" if search else None
 
     wants_posted = (category == "") or (category in POSTED_CATS)
 
@@ -506,6 +512,7 @@ def _get_ledger_dept_summary(dept):
     if start_date: base_query = base_query.filter(FinanceEntry.entry_date >= start_date)
     if end_date: base_query = base_query.filter(FinanceEntry.entry_date <= end_date)
     if category: base_query = base_query.filter(FinanceEntry.category == category)
+    if like: base_query = base_query.filter(or_(*_finance_search_clauses(like)))
     finance_entries = base_query.all()
 
     posted_entries = []
@@ -519,6 +526,7 @@ def _get_ledger_dept_summary(dept):
             posted_query = posted_query.filter(FinanceEntry.category == category)
         if start_date: posted_query = posted_query.filter(FinanceEntry.entry_date >= start_date)
         if end_date: posted_query = posted_query.filter(FinanceEntry.entry_date <= end_date)
+        if like: posted_query = posted_query.filter(or_(*_finance_search_clauses(like)))
         posted_entries = posted_query.all()
 
     include_ledger = (category == "") or (category == "Ledger")
@@ -527,6 +535,10 @@ def _get_ledger_dept_summary(dept):
         ledger_query = Ledger.query
         if start_date: ledger_query = ledger_query.filter(Ledger.entry_date >= start_date)
         if end_date: ledger_query = ledger_query.filter(Ledger.entry_date <= end_date)
+        if like:
+            ledger_query = ledger_query.filter(
+                or_(Ledger.customer_name.ilike(like), Ledger.remarks.ilike(like))
+            )
         ledger_entries = ledger_query.all()
 
     all_items = []
@@ -907,6 +919,9 @@ def dept_summary(dept):
                 FinanceEntry.category.in_(POSTED_CATS),
             )
         )
+    search = (request.args.get("search") or "").strip()
+    if search:
+        q = q.filter(or_(*_finance_search_clauses(f"%{search}%")))
     entries = q.all()
 
     items = [{
@@ -945,6 +960,9 @@ def export_dept(dept):
                     FinanceEntry.category.in_(POSTED_CATS),
                 )
             )
+        search = (request.args.get("search") or "").strip()
+        if search:
+            q = q.filter(or_(*_finance_search_clauses(f"%{search}%")))
         entries = q.order_by(FinanceEntry.entry_date.desc()).all()
         wb = build_finance_entries_workbook([e.to_dict() for e in entries])
 
@@ -980,8 +998,9 @@ FIELD_LABELS = {
     "employee_name": "Account Manager",
     "exec_department": "Exec Department",
     "gst_number": "GST Number",
-    "referral_by": "Referral Name",
-    "referral_amount": "Referral Commission",
+    "referral_by": "Ref Name",
+    "referral_amount": "Ref Fees Paid",
+    "referral_payment_type": "Ref Fees Type",
 }
 
 

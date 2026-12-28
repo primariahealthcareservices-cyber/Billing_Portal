@@ -42,9 +42,9 @@ export default function EntryViewModal({ entry, type, onClose }) {
       ["Account Name", entry.apartment_name || entry.manual_apartment_name],
       ["City/Town", entry.city],
       ["Account Manager", entry.employee_name],
-      ["Referral Name", entry.referral_by],
-      ["Referral Commission", formatCurrency(entry.referral_amount)],
-      ["Referral Payment Type", entry.referral_payment_type],
+      ["Ref Name", entry.referral_by],
+      ["Ref Fees Paid", formatCurrency(entry.referral_amount)],
+      ["Ref Fees Type", entry.referral_payment_type],
       ["Paid to Other Labs", formatCurrency(entry.paid_to_other_labs)],
       ["Comments", entry.expense_details],
     ];

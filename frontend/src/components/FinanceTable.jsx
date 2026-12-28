@@ -60,10 +60,9 @@ const isIndividualAlias = (v) => {
   return INDIVIDUAL_ALIASES.has(String(v).trim().toLowerCase());
 };
 
-// ✅ UPDATED: Account name resolver — returns "Individual" when there
-// is no organization, and normalises legacy "Others" values to
-// "Individual" so the dashboard display is always consistent with
-// the edit modal (which shows "Individual").
+// Account name resolver: returns "Individual" when there is no
+// organization, and normalises legacy "Others" values to "Individual"
+// so the dashboard matches the edit modal.
 export const getAccountName = (entry, accountNames = {}) => {
   if (!entry) return "Individual";
 
@@ -165,9 +164,9 @@ export default function FinanceTable({
           <th>Payment Type</th>
           <th>Account Name</th>
           <th>Account Manager</th>
-          <th>Referral Name</th>
-          <th className="text-right">Referral Commission</th>
-          <th>Referral Payment Type</th>
+          <th>Ref Name</th>
+          <th className="text-right">Ref Fees Paid</th>
+          <th>Ref Fees Type</th>
           <th style={{ minWidth: remarkCellStyle.minWidth }}>Comments</th>
           <th className="text-right">Actions</th>
         </tr>
@@ -183,7 +182,7 @@ export default function FinanceTable({
           <th>Account Manager</th>
           <th className="text-right">Amount</th>
           <th>Payment Type</th>
-          <th>Referral Name</th>
+          <th>Ref Name</th>
           <th>Comments</th>
           <th className="text-right">Actions</th>
         </tr>
@@ -198,13 +197,13 @@ export default function FinanceTable({
           {showClient && <th>Client Name</th>}
           {!typeBeforeClient && <th>Type</th>}
           <th>Category</th>
-          <th>Account name</th>
+          <th>Account Name</th>
           <th>Account Manager</th>
           <th className="text-right">Amount</th>
           <th>Payment Type</th>
-          <th>Referral Name</th>
-          <th className="text-right">Referral Commission</th>
-          <th>Referral Payment Type</th>
+          <th>Ref Name</th>
+          <th className="text-right">Ref Fees Paid</th>
+          <th>Ref Fees Type</th>
           <th className="text-right">Salary</th>
           <th className="text-right">Allowance</th>
           <th>Comments</th>
@@ -305,7 +304,28 @@ export default function FinanceTable({
       );
     }
 
-    if (hasSalary && !isAdministrationView) {
+    if (isAdministrationView) {
+      return (
+        <tr key={entry.id ?? `row-${idx}`}>
+          <td style={{ whiteSpace: "nowrap" }}>{dateVal}</td>
+          <td>{typeVal}</td>
+          <td>{categoryVal}</td>
+          <td>{empName}</td>
+          <td className="text-right" style={{ fontWeight: 600 }}>
+            {formatCurrency(entry.amount)}
+          </td>
+          <td>{renderPaymentBadge(entry.payment_type)}</td>
+          <td>{referralNameVal}</td>
+          <td style={{ maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              title={entry.remarks || ""}>
+            {entry.remarks || "—"}
+          </td>
+          {actionsCell}
+        </tr>
+      );
+    }
+
+    if (hasSalary) {
       return (
         <tr key={entry.id ?? `row-${idx}`}>
           <td style={{ whiteSpace: "nowrap" }}>{dateVal}</td>

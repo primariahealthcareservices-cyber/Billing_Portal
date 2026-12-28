@@ -132,6 +132,7 @@ export default function FinanceEntryForm({
   const isMedTech = department === "MedTech";
   const isEverglades = department === "Everglades";
   const isCareDx = apiBase === "caredx";
+  const hideOrganization = ["corporate", "adminstrationfunctionalunit"].includes(apiBase);
 
   const salaryCategoryName = options?.is_salary_category || "Salary & Payrolls";
   const ledgerCategoryName = "Ledger";
@@ -294,6 +295,7 @@ export default function FinanceEntryForm({
   });
 
   const validateApartment = () => {
+    if (hideOrganization) return true;
     if (
       isEditingExisting &&
       !apartmentId &&
@@ -860,6 +862,26 @@ export default function FinanceEntryForm({
   };
 
   const renderApartmentField = () => {
+    if (hideOrganization) {
+      if (!showManagerField) return null;
+      const managers =
+        form.employee_name && !ACCOUNT_MANAGERS.includes(form.employee_name)
+          ? [...ACCOUNT_MANAGERS, form.employee_name]
+          : ACCOUNT_MANAGERS;
+
+      return (
+        <div className="form-group">
+          <label className="form-label">Account Manager <Star /></label>
+          <select name="employee_name" value={form.employee_name || ""}
+                  onChange={handleChange} className="form-control" required>
+            <option value="">Select account manager</option>
+            {managers.map((name) => (
+              <option key={name} value={name}>{name}</option>
+            ))}
+          </select>
+        </div>
+      );
+    }
     const selectedValue = apartmentId ? String(apartmentId) : "";
     const accountLabel = isLabForm ? "Account Name" : "Select Organization name";
     if (apartmentsLoading) {

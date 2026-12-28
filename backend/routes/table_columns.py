@@ -11,13 +11,13 @@ _ACCOUNT = [
     ("employee_name", "Account Manager"),
 ]
 _REFERRAL = [
-    ("referral_by", "Referral Name"),
-    ("referral_amount", "Referral Commission"),
-    ("referral_payment_type", "Referral Payment Type"),
+    ("referral_by", "Ref Name"),
+    ("referral_amount", "Ref Fees Paid"),
+    ("referral_payment_type", "Ref Fees Type"),
 ]
 _SALARY = [("salary_amount", "Salary"), ("allowance_amount", "Allowance")]
 
-# Departments whose edit modal must expose Account Name + Referral Name and
+# Departments whose edit modal must expose Account Name + Ref Name and
 # support the "Others/Individual" flow (needs manual_apartment_name visible).
 ACCOUNT_NAME_DEPTS = ("it", "itsales", "medtech", "dental")
 
@@ -38,7 +38,7 @@ def _table_columns(source, row):
 
     if source == "expense":  # CareDx expenses
         return ([("expense_date", "Date"), ("amount", "Total Paid")] + _ACCOUNT
-                + [("referral_amount", "Referral Commission")] + comments)
+                + [("referral_amount", "Ref Fees Paid")] + comments)
 
     if dept == "caredx":
         if salary:
@@ -66,7 +66,7 @@ def _table_columns(source, row):
 
     if dept in ACCOUNT_NAME_DEPTS:
         columns.append(("apartment_id", "Account Name"))
-        # ✅ NEW: manual name must be visible so the user can fill it when
+        # Manual name must be visible so the user can fill it when
         # they pick "Others/Individual".
         columns.append(("manual_apartment_name", "Others / Individual Name"))
 
@@ -74,7 +74,7 @@ def _table_columns(source, row):
                 ("amount", "Amount")] + pay
 
     if dept in ACCOUNT_NAME_DEPTS:
-        columns.append(("referral_by", "Referral Name"))
+        columns.append(("referral_by", "Ref Name"))
 
     if dept != "adminstrationfunctionalunit" and row.category in POSTED_CATS:
         columns.append(("exec_department", "Exec Dept"))

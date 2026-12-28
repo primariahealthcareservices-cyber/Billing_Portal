@@ -418,7 +418,8 @@ export default function SuperAdminDashboard() {
         page: categoryActive ? 1 : page,
         per_page: categoryActive ? CATEGORY_FETCH_LIMIT : perPage,
       };
-      const summaryParams = { ...baseParams };
+      // Summary + charts must use the same search as the table
+      const summaryParams = { ...baseParams, search: searchTerm || undefined };
 
       if (activeDept === "Caredx") {
         const [labRes, expRes, summaryRes] = await Promise.all([
@@ -550,11 +551,12 @@ export default function SuperAdminDashboard() {
   }, [activeDept, startDate, endDate, selectedCategory, page, perPage, searchTerm]);
 
   // ===================== HANDLERS =====================
-  const handleSelectDept = (value) => {
+  const handleSelectDept = (value, { keepSearch = false } = {}) => {
     const config = DEPARTMENTS_CONFIG.find((d) => d.value === value);
     if (!config) return;
     setActiveDept(value); setActiveExtra(config.extra || null);
-    setDraftSearchTerm(""); setSearchTerm(""); setSelectedCategory(null);
+    if (!keepSearch) { setDraftSearchTerm(""); setSearchTerm(""); }
+    setSelectedCategory(null);
     setSalesSelectedDept(null); setSelectedSubDept("All");
     setSelectedYear(String(new Date().getFullYear()));
     setDataView("all"); setDraftTransactionType("all");
@@ -579,7 +581,7 @@ export default function SuperAdminDashboard() {
     setDataView(draftTransactionType); setSelectedCategory(null);
     setQuarterFilter(draftQuarter); setYearFilter(draftYear);
     setStartDate(draftStartDate); setEndDate(draftEndDate);
-    setSearchTerm(draftSearchTerm); setPage(1);
+    setSearchTerm(draftSearchTerm.trim()); setPage(1);
   };
 
   const handleDraftQuarterChange = (q) => {
@@ -618,6 +620,7 @@ export default function SuperAdminDashboard() {
         start_date: startDate, end_date: endDate,
         ...(activeExtra?.revenue_type && { revenue_type: activeExtra.revenue_type }),
         ...(selectedCategory && { category: selectedCategory }),
+        ...(searchTerm && { search: searchTerm }),
       };
       const res = await api.get(`/admin/departments/${activeDept}/export`, { params, responseType: "blob" });
       const blob = new Blob([res.data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
@@ -745,6 +748,30 @@ export default function SuperAdminDashboard() {
     };
   }, [deptSummary, selectedCategory, activeDept, visibleCaredxLabEntries, visibleCaredxExpenses, caredxLabEntries, filteredDeptEntries]);
 
+  // Amount per category for the searched Account Manager / Account Name
+  const categoryTotals = React.useMemo(() => {
+    if (!searchTerm || !deptSummary) return null;
+    const totals = {};
+    const add = (category, amount) => {
+      const key = getEntryCategory({ category }) || "Miscellaneous";
+      totals[key] = (totals[key] || 0) + (Number(amount) || 0);
+    };
+    if (activeDept === "Caredx") {
+      caredxExpenses.forEach((e) => add(getEntryCategory(e), entryAmount(e)));
+      caredxLabEntries.forEach((e) => add("Referrals & Deposits", e.referral_amount));
+    } else {
+      (deptSummary.category_breakdown || []).forEach((c) => add(c.category, c.amount));
+    }
+    return totals;
+  }, [searchTerm, deptSummary, activeDept, caredxExpenses, caredxLabEntries]);
+
+  const renderCategoryTotal = (cat) =>
+    categoryTotals && (
+      <span style={{ display: "block", fontSize: 11, marginTop: 2, opacity: 0.8 }}>
+        {formatCurrency(categoryTotals[cat])}
+      </span>
+    );
+
   const renderCategoryPanel = () => {
     if (categoryPanelOptions.length === 0) return null;
     const gridStyle = {
@@ -766,13 +793,15 @@ export default function SuperAdminDashboard() {
           {categoryPanelOptions.map((cat) => (
             <button key={cat} type="button" onClick={() => handleCategorySelect(cat)}
               style={selectedCategory === cat ? categoryBtnActiveStyle : categoryBtnStyle}>
-              {cat}
+              <span>{cat}{renderCategoryTotal(cat)}</span>
             </button>
           ))}
           {showCorpusFundButton && (
             <button type="button" onClick={onCorpusFundClick}
               style={corpusFundActive ? categoryBtnActiveStyle : categoryBtnStyle}
-              title="Show Corpus Fund entries only">Corpus Fund</button>
+              title="Show Corpus Fund entries only">
+              <span>Corpus Fund{renderCategoryTotal(CORPUS_FUND_LABEL)}</span>
+            </button>
           )}
           {showCapitalButton && (
             <button type="button" onClick={handleCapitalFilterSelect}
@@ -1067,7 +1096,7 @@ export default function SuperAdminDashboard() {
                       const config = DEPARTMENTS_CONFIG.find(c => c.value === d.department);
                       const label = config ? config.label : d.department;
                       return (
-                        <button key={d.department} type="button" onClick={() => handleSelectDept(d.department)} className="dept-card" style={{ textAlign: "left", cursor: "pointer", border: activeDept === d.department ? "2px solid #7c3aed" : undefined }}>
+                        <button key={d.department} type="button" onClick={() => handleSelectDept(d.department, { keepSearch: true })} className="dept-card" style={{ textAlign: "left", cursor: "pointer", border: activeDept === d.department ? "2px solid #7c3aed" : undefined }}>
                           <p className="dept-card-title">{label}</p>
                           {dataView !== "expenses" && dataView !== "capital" && (
                             <div className="dept-row"><span className="dept-row-label">Income</span><span className="dept-row-value--income">{formatCurrency(d.income)}</span></div>
@@ -1257,9 +1286,9 @@ export default function SuperAdminDashboard() {
                   entryCount={
                     activeDept === "Caredx"
                       ? visibleCaredxLabEntries.length + visibleCaredxExpenses.length
-                      : selectedCategory
+                      : selectedCategory || dataView !== "all"
                         ? filteredDeptEntries.length
-                        : filteredDeptEntries.length || displaySummary.entry_count
+                        : displaySummary.entry_count  // all matches, not only this page
                   }
                   paidToOtherLabs={activeDept === "Caredx" ? displaySummary.total_paid_to_other_labs : undefined}
                   showCapital={false}
@@ -1304,9 +1333,9 @@ export default function SuperAdminDashboard() {
                             <th>Payment Type</th>
                             <th>Account Name</th>
                             <th>Account Manager</th>
-                            <th>Referral Name</th>
-                            <th className="text-right">Referral Commission</th>
-                            <th>Referral Payment Type</th>
+                            <th>Ref Name</th>
+<th className="text-right">Ref Fees Paid</th>
+<th>Ref Fees Type</th>
                             <th style={{ minWidth: remarkCellStyle.minWidth }}>Comments</th>
                             <th className="text-right">Actions</th>
                           </tr>
