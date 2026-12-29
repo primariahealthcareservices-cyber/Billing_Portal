@@ -1,5 +1,6 @@
 # backend/routes/auth.py
 import json
+import os
 import random
 import secrets
 import time
@@ -32,15 +33,25 @@ def _store_2fa(temp_token, payload):
 
 def _load_2fa(temp_token):
     raw = get_redis_client().get(_otp_key(temp_token))
-    return json.loads(raw) if raw else None
+    if not raw:
+        return None
+    # Be tolerant of shims that return bytes instead of str
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode()
+    return json.loads(raw)
 
 
 def _update_2fa(temp_token, payload):
-    get_redis_client().set(_otp_key(temp_token), json.dumps(payload), keepttl=True)
+    # NOTE: use ex= instead of keepttl=True — the in-memory shim doesn't
+    # support keepttl, which caused a 500 on /verify-otp.
+    get_redis_client().set(_otp_key(temp_token), json.dumps(payload), ex=OTP_EXPIRY_SECONDS)
 
 
 def _delete_2fa(temp_token):
-    get_redis_client().delete(_otp_key(temp_token))
+    try:
+        get_redis_client().delete(_otp_key(temp_token))
+    except Exception:
+        pass
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -143,7 +154,16 @@ def login():
             "access_token": None,
         })
 
-        send_otp_email(user.email, otp_code)
+        # DEV: print OTP to the Flask terminal instead of emailing it.
+        if os.getenv("DEV_LOG_OTP") == "1":
+            print(f"\n[DEV] 2FA OTP for {user.email}: {otp_code}\n", flush=True)
+        else:
+            try:
+                send_otp_email(user.email, otp_code)
+            except Exception as e:
+                # Don't 500 the login request just because mail failed —
+                # the OTP is already in Redis, the user can retry.
+                print(f"[mail] 2FA email failed for {user.email}: {e}", flush=True)
 
         return jsonify({
             "success": True,
@@ -176,6 +196,7 @@ def verify_otp():
     if not temp_data:
         return jsonify({"message": "Invalid or expired 2FA session."}), 401
 
+    # If already verified recently, return the cached token (idempotent)
     if temp_data.get("verified"):
         age = time.time() - (temp_data.get("verified_at") or 0)
         if age <= VERIFY_GRACE_SECONDS and temp_data.get("access_token"):
@@ -228,6 +249,11 @@ def verify_otp():
 @jwt_required()
 def me():
     user_id = get_jwt_identity()
+    # JWT identity is a string; coerce to int for SQLite/Postgres compatibility.
+    try:
+        user_id = int(user_id)
+    except (TypeError, ValueError):
+        pass
     user = User.query.get(user_id)
     if not user:
         return jsonify({"message": "User not found."}), 404
@@ -267,7 +293,13 @@ def forgot_password():
     user.temp_otp = otp
     db.session.commit()
 
-    send_reset_email(user.email, otp)
+    if os.getenv("DEV_LOG_OTP") == "1":
+        print(f"\n[DEV] Password reset OTP for {user.email}: {otp}\n", flush=True)
+    else:
+        try:
+            send_reset_email(user.email, otp)
+        except Exception as e:
+            print(f"[mail] reset email failed for {user.email}: {e}", flush=True)
 
     return jsonify({
         "message": "Reset code sent. Please check your email.",
@@ -296,8 +328,6 @@ def forgot_verify_otp():
     if not user.temp_otp or user.temp_otp != otp:
         return jsonify({"message": "Invalid or expired code."}), 401
 
-    # Issue a short-lived reset_token so /reset-password can prove the OTP
-    # was verified in this session without resending the raw OTP.
     reset_token = secrets.token_urlsafe(24)
     get_redis_client().set(
         f"pwreset:{reset_token}",
@@ -332,6 +362,9 @@ def reset_password():
     if not raw:
         return jsonify({"message": "Reset session has expired. Please restart the flow."}), 401
 
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode()
+
     try:
         sess = json.loads(raw)
     except Exception:
@@ -348,8 +381,10 @@ def reset_password():
     user.temp_otp = None
     db.session.commit()
 
-    # Invalidate the reset token so it can't be reused
-    get_redis_client().delete(f"pwreset:{reset_token}")
+    try:
+        get_redis_client().delete(f"pwreset:{reset_token}")
+    except Exception:
+        pass
 
     return jsonify({"message": "Password reset successfully. You can now sign in."}), 200
 
