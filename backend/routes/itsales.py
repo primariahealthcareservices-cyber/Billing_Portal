@@ -3,7 +3,6 @@ import json
 from datetime import datetime, date
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import get_jwt_identity
-from sqlalchemy import or_
 
 from models import db, FinanceEntry, ENTRY_TYPES, DEPARTMENT_CONFIG, SALARY_CATEGORY, OrganizationAssignment
 from utils import role_required
@@ -131,17 +130,9 @@ def list_entries():
         main_query = main_query.filter(FinanceEntry.category == category)
 
     search = request.args.get("search")
+    # Quick search matches the Account Manager (employee_name) only.
     if search:
-        like = f"%{search}%"
-        main_query = main_query.filter(
-            or_(
-                FinanceEntry.generated_by.ilike(like),
-                FinanceEntry.client_name.ilike(like),
-                FinanceEntry.remarks.ilike(like),
-                FinanceEntry.employee_name.ilike(like),
-                FinanceEntry.team.ilike(like),
-            )
-        )
+        main_query = main_query.filter(FinanceEntry.employee_name.ilike(f"%{search}%"))
 
     main_entries = main_query.order_by(FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()).all()
 
@@ -159,11 +150,7 @@ def list_entries():
         if end_date:
             salary_q = salary_q.filter(FinanceEntry.entry_date <= end_date)
         if search:
-            like = f"%{search}%"
-            salary_q = salary_q.filter(or_(
-                FinanceEntry.employee_name.ilike(like),
-                FinanceEntry.remarks.ilike(like),
-            ))
+            salary_q = salary_q.filter(FinanceEntry.employee_name.ilike(f"%{search}%"))
         salary_entries = salary_q.order_by(FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()).all()
 
     combined = []
@@ -257,9 +244,9 @@ def create_entry():
     if category not in allowed_categories:
         errors.append(f"category must be one of: {', '.join(allowed_categories)}.")
 
-    if entry_type == "Income" and category == "Referrals & Deposits":
+    if entry_type == "Income" and category == "Referrals Expenses":
         if not client_name and not generated_by:
-            errors.append("Client name is required for Referrals & Deposits.")
+            errors.append("Client name is required for Referrals Expenses.")
     elif entry_type == "Income" and not generated_by:
         errors.append("generated_by (employee name) is required for Income entries.")
 
@@ -309,7 +296,7 @@ def create_entry():
         return jsonify({"message": "Validation failed.", "errors": errors}), 400
 
     resolved_client_name = client_name
-    if category == "Referrals & Deposits" and not resolved_client_name:
+    if category == "Referrals Expenses" and not resolved_client_name:
         resolved_client_name = generated_by or employee_name
 
     entry = FinanceEntry(

@@ -185,11 +185,11 @@ def create_entry():
 
         if entry_type == "Expenses" and category == SALARY_CATEGORY:
             if not exec_department:
-                errors.append("exec_department is required for Salary & Payrolls.")
+                errors.append(f"exec_department is required for {SALARY_CATEGORY}.")
             elif exec_department not in EXEC_DEPARTMENTS:
                 errors.append(f"exec_department must be one of: {', '.join(EXEC_DEPARTMENTS)}.")
             if not employee_name:
-                errors.append("employee_name is required for Salary & Payrolls.")
+                errors.append(f"employee_name is required for {SALARY_CATEGORY}.")
             sal = salary_amount or 0
             allow = allowance_amount or 0
             if sal <= 0 and allow <= 0:
@@ -528,15 +528,9 @@ def list_entries():
         query = query.filter(FinanceEntry.exec_department == exec_dept)
 
     search = request.args.get("search")
+    # Quick search matches the Account Manager (employee_name) only.
     if search:
-        like = f"%{search}%"
-        query = query.filter(
-            (FinanceEntry.generated_by.ilike(like))
-            | (FinanceEntry.client_name.ilike(like))
-            | (FinanceEntry.employee_name.ilike(like))
-            | (FinanceEntry.remarks.ilike(like))
-            | (FinanceEntry.purpose.ilike(like))
-        )
+        query = query.filter(FinanceEntry.employee_name.ilike(f"%{search}%"))
 
     query = query.order_by(FinanceEntry.entry_date.desc(), FinanceEntry.id.desc())
     entries = query.all()
@@ -704,9 +698,9 @@ def update_entry(entry_id):
         sal = entry.salary_amount or 0
         allow = entry.allowance_amount or 0
         if not entry.exec_department:
-            return jsonify({"message": "exec_department is required for Salary & Payrolls."}), 400
+            return jsonify({"message": f"exec_department is required for {SALARY_CATEGORY}."}), 400
         if not entry.employee_name:
-            return jsonify({"message": "employee_name is required for Salary & Payrolls."}), 400
+            return jsonify({"message": f"employee_name is required for {SALARY_CATEGORY}."}), 400
         if sal <= 0 and allow <= 0:
             return jsonify({"message": "At least one of Salary or TADA must be greater than 0."}), 400
         if "amount" not in data:

@@ -4,8 +4,8 @@ import { Eye, Pencil, Trash2 } from "lucide-react";
 import RemarkCell, { remarkCellStyle } from "./RemarkCell.jsx";
 import api from "../api/axios.js";
 
-const SALARY_CAT = "Salary & Payrolls";
-const REFERRAL_CAT = "Referrals & Deposits";
+const SALARY_CAT = "Salaries Expenses";
+const REFERRAL_CAT = "Referrals Expenses";
 
 const LAB_LAYOUT_DEPTS = ["caredx"];
 const FULL_LAYOUT_DEPTS = ["medtech", "it", "itsales", "pcm", "everglades", "dental"];
@@ -21,7 +21,7 @@ export const isSalaryEntry = (entry) => {
   if (!entry) return false;
   if (entry._isSalary || entry.is_salary || entry.isSalary) return true;
   const cat = (entry.category || "").toString().toLowerCase();
-  return cat === "salary & payrolls" || cat.includes("salary") || cat.includes("payroll");
+  return cat.includes("salar") || cat.includes("payroll");
 };
 
 export const isCorpusEntry = (entry) => {

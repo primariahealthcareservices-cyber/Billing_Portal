@@ -97,7 +97,7 @@ const CAPITAL_CATEGORIES = [
 
 const DEFAULT_CAPITAL_CATEGORY = CAPITAL_CATEGORIES[0];
 
-const ITEM_CATEGORIES = ["Products & Innovation"];
+const ITEM_CATEGORIES = ["Products Expenses"];
 
 const CORPUS_FUND = "Corpus Fund";
 
@@ -113,13 +113,14 @@ const LAB_FORM_DEPTS = ["caredx", "pcm", "everglades", "it", "itsales"];
 const REFERRAL_FIELD_DEPTS = ["caredx", "pcm", "everglades", "it", "itsales", "medtech", "dental"];
 
 const STANDARD_CATEGORY_FIELDS = {
-  "Salary & Payrolls": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
-  "Referrals & Deposits": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
-  "Products & Innovation": { showEmployeeName: true, showVehicleType: false, labelName: "Product / Item Name", showPurpose: true },
-  "General Operations": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
-  "Camps & Events": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
-  "Marketing & Promos": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
-  "Travel & Hospitality": { showEmployeeName: true, showVehicleType: true, labelName: "Employee Name", labelVehicle: "Travel Type", showPurpose: true },
+  "Salaries Expenses": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
+  "Referrals Expenses": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
+  "Products Expenses": { showEmployeeName: true, showVehicleType: false, labelName: "Product / Item Name", showPurpose: true },
+  "General Expenses": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
+  "Camp Expenses": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
+  "Marketing Expenses": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
+  "Travel Expenses": { showEmployeeName: true, showVehicleType: true, labelName: "Employee Name", labelVehicle: "Travel Type", showPurpose: true },
+  "Revenue Deposits": { showEmployeeName: true, showVehicleType: false, labelName: "Employee Name", showPurpose: true },
   "Miscellaneous": { showEmployeeName: true, showVehicleType: false, labelName: "Name / Item", showPurpose: true },
 };
 
@@ -134,7 +135,7 @@ export default function FinanceEntryForm({
   const isCareDx = apiBase === "caredx";
   const hideOrganization = ["corporate", "adminstrationfunctionalunit"].includes(apiBase);
 
-  const salaryCategoryName = options?.is_salary_category || "Salary & Payrolls";
+  const salaryCategoryName = options?.is_salary_category || "Salaries Expenses";
   const ledgerCategoryName = "Ledger";
 
   const createEmptyForm = () => ({
@@ -241,7 +242,7 @@ export default function FinanceEntryForm({
   if (isCorporate && form.category === "Miscellaneous" && baseCategoryConfig) {
     categoryFieldConfig = { ...baseCategoryConfig, showEmployeeName: false };
   }
-  if (form.category === "Products & Innovation" && !isCareDx && baseCategoryConfig) {
+  if (form.category === "Products Expenses" && !isCareDx && baseCategoryConfig) {
     categoryFieldConfig = { ...baseCategoryConfig, labelName: "Employee Name" };
   }
 
@@ -449,7 +450,7 @@ export default function FinanceEntryForm({
         patient_place: entry.patient_place || "",
         client_name:
           entry.client_name ||
-          (entry.category === "Referrals & Deposits"
+          (entry.category === "Referrals Expenses"
             ? (entry.employee_name || "")
             : ""),
         gst_number: entry.gst_number || "",
@@ -605,6 +606,12 @@ export default function FinanceEntryForm({
           : CAPITAL_CATEGORIES
       )
     : (options?.categories?.[form.entry_type] || []);
+
+  // Keep an existing entry's category selectable even if it is no longer offered
+  const categoryChoices =
+    isEditingExisting && form.category && !categoryOptionsForType.includes(form.category)
+      ? [form.category, ...categoryOptionsForType]
+      : categoryOptionsForType;
 
   const revenueTypes = options?.revenue_types || [];
 
@@ -1114,7 +1121,7 @@ export default function FinanceEntryForm({
     const commission = Number(form.referral_amount) || 0;
     const comments = (form.remarks || "").trim();
     const amount = Number(form.amount);
-    const needsTravelType = form.category === "Travel & Hospitality";
+    const needsTravelType = form.category === "Travel Expenses";
 
     if (isCareDx && isIncome && !patient) { toast.error("Please enter the patient name."); return; }
     if (isCareDx && isIncome && !test) { toast.error("Please enter the test name."); return; }
@@ -1407,7 +1414,7 @@ export default function FinanceEntryForm({
     }
 
     const clientNameRequired =
-      options.show_client_name || form.category === "Referrals & Deposits";
+      options.show_client_name || form.category === "Referrals Expenses";
     if (clientNameRequired && !form.client_name.trim()) {
       toast.error("Please enter the client name."); return;
     }
@@ -1584,7 +1591,7 @@ export default function FinanceEntryForm({
           delete body.patient_name;
           delete body.patient_place;
         }
-        if (!options.show_client_name && form.category !== "Referrals & Deposits") {
+        if (!options.show_client_name && form.category !== "Referrals Expenses") {
           delete body.client_name;
         }
         if (!options.show_gst_number) delete body.gst_number;
@@ -1988,7 +1995,7 @@ export default function FinanceEntryForm({
           </select>
         </div>
 
-        {form.category === "Travel & Hospitality" && (
+        {form.category === "Travel Expenses" && (
           <div className="form-group">
             <label className="form-label">Travel Type <Star /></label>
             <input name="vehicle_type" value={form.vehicle_type || ""} onChange={handleChange}
@@ -2130,7 +2137,7 @@ export default function FinanceEntryForm({
   const renderCategoryFields = () => {
     if (!showCategoryFields) return null;
     const config = categoryFieldConfig;
-    const isReferrals = form.category === "Referrals & Deposits";
+    const isReferrals = form.category === "Referrals Expenses";
 
     return (
       <>
@@ -2462,7 +2469,7 @@ export default function FinanceEntryForm({
                   <select name="category" value={form.category} onChange={handleCategoryChange}
                           className="form-control" required
                           disabled={isEditingExisting && isCorpusFundExpense && isCorporate}>
-                    {categoryOptionsForType.map((cat) => (
+                    {categoryChoices.map((cat) => (
                       <option key={cat} value={cat}>{cat}</option>
                     ))}
                   </select>

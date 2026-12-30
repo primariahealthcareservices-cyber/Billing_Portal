@@ -123,7 +123,7 @@ def create_entry():
     if entry_type == "Expenses" and category == SALARY_CATEGORY:
         return jsonify({
             "message": "Salary must be entered by Corporate Management only.",
-            "errors": ["Salary & Payrolls entries are not allowed in Office Administration."]
+            "errors": [f"{SALARY_CATEGORY} entries are not allowed in Office Administration."]
         }), 403
 
     if entry_type not in ENTRY_TYPES:
@@ -163,16 +163,9 @@ def list_entries():
     if category:
         query = query.filter(FinanceEntry.category == category)
     search = request.args.get("search")
+    # Quick search matches the Account Manager (employee_name) only.
     if search:
-        like = f"%{search}%"
-        query = query.filter(
-            db.or_(
-                FinanceEntry.remarks.ilike(like),
-                FinanceEntry.generated_by.ilike(like),
-                FinanceEntry.category.ilike(like),
-                FinanceEntry.employee_name.ilike(like),
-            )
-        )
+        query = query.filter(FinanceEntry.employee_name.ilike(f"%{search}%"))
     entries = query.order_by(FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()).all()
 
     # ✅ Salary rows (Corporate → Admin functional unit)
@@ -187,13 +180,7 @@ def list_entries():
     if start_date: salary_q = salary_q.filter(FinanceEntry.entry_date >= start_date)
     if end_date: salary_q = salary_q.filter(FinanceEntry.entry_date <= end_date)
     if search:
-        like = f"%{search}%"
-        salary_q = salary_q.filter(
-            db.or_(
-                FinanceEntry.employee_name.ilike(like),
-                FinanceEntry.remarks.ilike(like),
-            )
-        )
+        salary_q = salary_q.filter(FinanceEntry.employee_name.ilike(f"%{search}%"))
     salary_entries = salary_q.order_by(FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()).all()
 
     combined = [e.to_dict() for e in entries]

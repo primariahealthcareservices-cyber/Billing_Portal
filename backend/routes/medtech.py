@@ -20,7 +20,7 @@ CAPITAL_CATEGORIES = (
     "Other Capital",
 )
 
-MEDTECH_ITEM_CATEGORIES = ["Products & Innovation"]
+MEDTECH_ITEM_CATEGORIES = ["Products Expenses"]
 
 medtech_bp = Blueprint("medtech", __name__, url_prefix="/api/medtech")
 
@@ -293,7 +293,7 @@ def create_entry():
     if not is_salary:
         require_items = CONFIG["show_items"] and category in MEDTECH_ITEM_CATEGORIES
 
-        if entry_type == "Income" and not generated_by and category != "Referrals & Deposits":
+        if entry_type == "Income" and not generated_by and category != "Referrals Expenses":
             errors.append("generated_by (employee name) is required for Income entries.")
         if CONFIG["show_revenue_type"] and revenue_type not in CONFIG["revenue_types"]:
             errors.append(f"revenue_type must be one of: {', '.join(CONFIG['revenue_types'])}.")
@@ -395,7 +395,8 @@ def list_entries():
     entry_type = request.args.get("entry_type")
     category = (request.args.get("category") or "").strip()
     search = request.args.get("search")
-    include_ledger = (category == "Ledger" or category == "")
+    # Ledger rows have no Account Manager, so they are left out of a search
+    include_ledger = not search and category in ("", "Ledger")
 
     wants_salary = (category == "") or (category == SALARY_CATEGORY)
     if entry_type and entry_type != "Expenses":
@@ -410,15 +411,9 @@ def list_entries():
     if start_date: finance_query = finance_query.filter(FinanceEntry.entry_date >= start_date)
     if end_date: finance_query = finance_query.filter(FinanceEntry.entry_date <= end_date)
     if entry_type: finance_query = finance_query.filter(FinanceEntry.entry_type == entry_type)
+    # Quick search matches the Account Manager (employee_name) only.
     if search:
-        like = f"%{search}%"
-        finance_query = finance_query.filter(
-            (FinanceEntry.generated_by.ilike(like)) |
-            (FinanceEntry.client_name.ilike(like)) |
-            (FinanceEntry.gst_number.ilike(like)) |
-            (FinanceEntry.tax_invoice_number.ilike(like)) |
-            (FinanceEntry.remarks.ilike(like))
-        )
+        finance_query = finance_query.filter(FinanceEntry.employee_name.ilike(f"%{search}%"))
     finance_entries = finance_query.order_by(FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()).all()
 
     salary_entries = []
@@ -427,11 +422,7 @@ def list_entries():
         if start_date: salary_q = salary_q.filter(FinanceEntry.entry_date >= start_date)
         if end_date: salary_q = salary_q.filter(FinanceEntry.entry_date <= end_date)
         if search:
-            like = f"%{search}%"
-            salary_q = salary_q.filter(
-                (FinanceEntry.employee_name.ilike(like)) |
-                (FinanceEntry.remarks.ilike(like))
-            )
+            salary_q = salary_q.filter(FinanceEntry.employee_name.ilike(f"%{search}%"))
         salary_entries = salary_q.order_by(FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()).all()
 
     ledger_entries = []
@@ -439,12 +430,6 @@ def list_entries():
         ledger_query = MedTechLedger.query
         if start_date: ledger_query = ledger_query.filter(MedTechLedger.entry_date >= start_date)
         if end_date: ledger_query = ledger_query.filter(MedTechLedger.entry_date <= end_date)
-        if search:
-            like = f"%{search}%"
-            ledger_query = ledger_query.filter(
-                (MedTechLedger.customer_name.ilike(like)) |
-                (MedTechLedger.remarks.ilike(like))
-            )
         ledger_entries = ledger_query.order_by(MedTechLedger.entry_date.desc(), MedTechLedger.id.desc()).all()
 
     combined = []

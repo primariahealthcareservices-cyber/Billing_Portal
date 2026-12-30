@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import toast from "react-hot-toast";
 import {
   Upload, Download, Plus, RefreshCw, Filter, Wallet, CreditCard, Landmark,
-  TrendingUp, TrendingDown, RotateCcw, Building2,
+  TrendingUp, TrendingDown, Building2,
 } from "lucide-react";
 
 import Navbar from "../../components/Navbar.jsx";
@@ -19,16 +19,17 @@ import api from "../../api/axios.js";
 const ROLE_COLOR = "#be185d";
 const PAGE_SIZE = 25;
 
+// Order matters: the grid has 5 columns, after the "All Categories" button.
 const STANDARD_CATEGORIES = [
-  "Salary & Payrolls",
+  "Revenue Deposits",
+  "Referrals Expenses",
+  "Salaries Expenses",
+  "Products Expenses",
+  "General Expenses",
+  "Camp Expenses",
+  "Marketing Expenses",
+  "Travel Expenses",
   "Corpus Fund",
-  "Referrals & Deposits",
-  "Products & Innovation",
-  "General Operations",
-  "Camps & Events",
-  "Marketing & Promos",
-  "Travel & Hospitality",
-  "Miscellaneous",
 ];
 
 const PAYMENT_TYPES = ["Cash", "UPI", "Cash + UPI", "Card", "Cheque", "NEFT"];
@@ -209,7 +210,8 @@ export default function CaredxDashboard() {
     return salaryEntries.map((s, idx) => ({
       id: s.id ?? `salary-${idx}-${s.entry_date || s.expense_date || ""}`,
       expense_date: s.expense_date || s.entry_date || s.date || "",
-      category: "Salary & Payrolls",
+      // /salaries also returns Corpus Fund rows
+      category: s._isCorpus ? "Corpus Fund" : "Salaries Expenses",
       amount: Number(
         s.amount ?? s.net_salary ?? s.total_salary ?? s.salary ?? s.net_pay ?? 0
       ),
@@ -223,7 +225,7 @@ export default function CaredxDashboard() {
   const filteredLabEntries = labEntries.filter((e) => {
     if (typeFilter === "Expenses") return false;
     if (selectedCategory) {
-      return selectedCategory === "Referrals & Deposits" || e.category === selectedCategory;
+      return selectedCategory === "Referrals Expenses" || e.category === selectedCategory;
     }
     return true;
   });
@@ -231,21 +233,18 @@ export default function CaredxDashboard() {
   const filteredExpenses = useMemo(() => {
     if (typeFilter === "Income") return [];
 
-    const parts = [];
+    const term = labSearch.trim().toLowerCase();
 
-    if (selectedCategory !== "Salary & Payrolls") {
-      expenses.forEach((e) => {
-        if (selectedCategory && e.category !== selectedCategory) return;
-        parts.push(e);
-      });
-    }
+    return [...expenses, ...normalizedSalaryEntries].filter((e) => {
+      if (selectedCategory && e.category !== selectedCategory) return false;
+      // Quick search matches the Account Manager (employee_name) only
+      return !term || (e.employee_name || "").toLowerCase().includes(term);
+    });
+  }, [expenses, normalizedSalaryEntries, typeFilter, selectedCategory, labSearch]);
 
-    if (!selectedCategory || selectedCategory === "Salary & Payrolls") {
-      parts.push(...normalizedSalaryEntries);
-    }
-
-    return parts;
-  }, [expenses, normalizedSalaryEntries, typeFilter, selectedCategory]);
+  useEffect(() => {
+    setExpensePage(1);
+  }, [labSearch, selectedCategory]);
 
   const labTotalPages = Math.max(1, Math.ceil(filteredLabEntries.length / PAGE_SIZE));
   const paginatedLabEntries = filteredLabEntries.slice((labPage - 1) * PAGE_SIZE, labPage * PAGE_SIZE);
@@ -424,7 +423,20 @@ export default function CaredxDashboard() {
   const renderCategoryPanel = () => (
     <div className="card" style={{ marginBottom: 16 }}>
       <p className="section-title" style={{ marginBottom: 12 }}>Categories</p>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 10 }}>
+      <div style={{ display: "flex", gap: 10, marginBottom: 10 }}>
+        {["Income", "Expenses"].map((type) => (
+          <button
+            key={type}
+            type="button"
+            className={`btn ${typeFilter === type ? "btn-primary" : "btn-secondary"}`}
+            onClick={() => { setTypeFilter(type); setSelectedCategory(null); }}
+            style={categoryBtnStyle}
+          >
+            {type}
+          </button>
+        ))}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 10 }}>
         <button
           type="button"
           className={`btn ${!selectedCategory && !typeFilter ? "btn-primary" : "btn-secondary"}`}
@@ -432,22 +444,6 @@ export default function CaredxDashboard() {
           style={categoryBtnStyle}
         >
           All Categories
-        </button>
-        <button
-          type="button"
-          className={`btn ${typeFilter === "Income" ? "btn-primary" : "btn-secondary"}`}
-          onClick={() => { setTypeFilter("Income"); setSelectedCategory(null); }}
-          style={categoryBtnStyle}
-        >
-          Income
-        </button>
-        <button
-          type="button"
-          className={`btn ${typeFilter === "Expenses" ? "btn-primary" : "btn-secondary"}`}
-          onClick={() => { setTypeFilter("Expenses"); setSelectedCategory(null); }}
-          style={categoryBtnStyle}
-        >
-          Expenses
         </button>
         {STANDARD_CATEGORIES.map((cat) => (
           <button
@@ -460,15 +456,6 @@ export default function CaredxDashboard() {
             {cat}
           </button>
         ))}
-        <button
-          type="button"
-          className="btn btn-secondary"
-          onClick={handleAllCategories}
-          style={{ ...categoryBtnStyle, gap: 6 }}
-          title="Clear category filter"
-        >
-          <RotateCcw size={14} /> Clear
-        </button>
       </div>
     </div>
   );
@@ -507,12 +494,12 @@ export default function CaredxDashboard() {
             <input type="date" value={endDate} onChange={handleEndDateChange} className="form-control" />
           </div>
           <div className="form-group form-group--grow">
-            <label className="form-label">SEARCH</label>
+            <label className="form-label">QUICK SEARCH</label>
             <input
               type="text"
               value={labSearch}
               onChange={(event) => setLabSearch(event.target.value)}
-              placeholder="Search by employee or remarks"
+              placeholder="Search by account manager"
               className="form-control"
             />
           </div>

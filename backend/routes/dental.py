@@ -80,19 +80,9 @@ def _apply_filters(query):
         query = query.filter(FinanceEntry.revenue_type == revenue_type)
 
     search = args.get("search")
+    # Quick search matches the Account Manager (employee_name) only.
     if search:
-        like = f"%{search}%"
-        query = query.filter(
-            or_(
-                FinanceEntry.remarks.ilike(like),
-                FinanceEntry.generated_by.ilike(like),
-                FinanceEntry.client_name.ilike(like),
-                FinanceEntry.patient_name.ilike(like),
-                FinanceEntry.patient_place.ilike(like),
-                FinanceEntry.gst_number.ilike(like),
-                FinanceEntry.category.ilike(like),
-            )
-        )
+        query = query.filter(FinanceEntry.employee_name.ilike(f"%{search}%"))
     return query
 
 

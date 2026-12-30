@@ -396,7 +396,8 @@ def list_entries():
     entry_type = request.args.get("entry_type")
     category = request.args.get("category")
     search = request.args.get("search")
-    include_ledger = (category == "Ledger" or category is None)
+    # Ledger rows have no Account Manager, so they are left out of a search
+    include_ledger = not search and category in (None, "Ledger")
 
     finance_query = FinanceEntry.query.filter_by(department=DEPARTMENT)
     if category and category != "Ledger":
@@ -410,16 +411,9 @@ def list_entries():
         finance_query = finance_query.filter(FinanceEntry.entry_date <= end_date)
     if entry_type:
         finance_query = finance_query.filter(FinanceEntry.entry_type == entry_type)
+    # Quick search matches the Account Manager (employee_name) only.
     if search:
-        like = f"%{search}%"
-        finance_query = finance_query.filter(
-            (FinanceEntry.generated_by.ilike(like)) |
-            (FinanceEntry.client_name.ilike(like)) |
-            (FinanceEntry.gst_number.ilike(like)) |
-            (FinanceEntry.tax_invoice_number.ilike(like)) |
-            (FinanceEntry.remarks.ilike(like)) |
-            (FinanceEntry.payment_type.ilike(like))
-        )
+        finance_query = finance_query.filter(FinanceEntry.employee_name.ilike(f"%{search}%"))
     finance_entries = finance_query.order_by(
         FinanceEntry.entry_date.desc(), FinanceEntry.id.desc()
     ).all()
@@ -431,12 +425,6 @@ def list_entries():
             ledger_query = ledger_query.filter(EvergladesLedger.entry_date >= start_date)
         if end_date:
             ledger_query = ledger_query.filter(EvergladesLedger.entry_date <= end_date)
-        if search:
-            like = f"%{search}%"
-            ledger_query = ledger_query.filter(
-                (EvergladesLedger.customer_name.ilike(like)) |
-                (EvergladesLedger.remarks.ilike(like))
-            )
         ledger_entries = ledger_query.order_by(
             EvergladesLedger.entry_date.desc(), EvergladesLedger.id.desc()
         ).all()

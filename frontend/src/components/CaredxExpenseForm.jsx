@@ -5,7 +5,13 @@ import toast from "react-hot-toast";
 import api from "../api/axios.js";
 import { ACCOUNT_MANAGERS } from "../constants/accountManagers.js";
 
-const today = () => new Date().toISOString().split("T")[0];
+// Local date, not toISOString(), which gives yesterday before 5:30 AM in India
+const today = () => {
+  const d = new Date();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${month}-${day}`;
+};
 
 const emptyForm = () => ({
   expense_date: today(),
@@ -20,15 +26,15 @@ const emptyForm = () => ({
 });
 
 const CATEGORIES = [
-  "Salary & Payrolls",
+  "Referrals Expenses",
+  "Salaries Expenses",
+  "Products Expenses",
+  "General Expenses",
+  "Camp Expenses",
+  "Marketing Expenses",
+  "Travel Expenses",
   "Corpus Fund",
-  "Referrals & Deposits",
-  "Products & Innovation",
-  "General Operations",
-  "Camps & Events",
-  "Marketing & Promos",
-  "Travel & Hospitality",
-  "Miscellaneous",
+  "Revenue Deposits",
 ];
 
 export default function CaredxExpenseForm({ open, onClose, onSaved, editingExpense }) {
@@ -73,9 +79,15 @@ export default function CaredxExpenseForm({ open, onClose, onSaved, editingExpen
 
   if (!open) return null;
 
-  const isSalaryCategory = form.category === "Salary & Payrolls";
+  const isSalaryCategory = form.category === "Salaries Expenses";
   const isCorpusFund = form.category === "Corpus Fund";
   const isBlockedCategory = isSalaryCategory || isCorpusFund;
+
+  // Keep an older category (e.g. Miscellaneous) selectable while editing
+  const categoryChoices =
+    editingExpense?.category && !CATEGORIES.includes(editingExpense.category)
+      ? [...CATEGORIES, editingExpense.category]
+      : CATEGORIES;
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -221,7 +233,7 @@ export default function CaredxExpenseForm({ open, onClose, onSaved, editingExpen
               required
             >
               <option value="">Select a category</option>
-              {CATEGORIES.map((cat) => (
+              {categoryChoices.map((cat) => (
                 <option key={cat} value={cat}>
                   {cat}
                 </option>
@@ -330,7 +342,7 @@ export default function CaredxExpenseForm({ open, onClose, onSaved, editingExpen
                 />
               </div>
 
-              {form.category === "Travel & Hospitality" && (
+              {form.category === "Travel Expenses" && (
                 <div className="form-group">
                   <label className="form-label">
                     Transport / Travel Type <span style={{ color: "red" }}>*</span>

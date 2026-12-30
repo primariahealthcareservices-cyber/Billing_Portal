@@ -1,6 +1,6 @@
 // frontend/src/components/FinanceDashboard.jsx
 import React, { useEffect, useState, useCallback, useRef, useMemo } from "react";
-import { RotateCcw, Building2 } from "lucide-react";
+import { Building2 } from "lucide-react";
 import toast from "react-hot-toast";
 import Navbar from "./Navbar.jsx";
 import FilterBar from "./FilterBar.jsx";
@@ -15,18 +15,19 @@ const PAGE_SIZE = 25;
 
 const FIXED_COLUMN_DEPTS = ["caredx", "pcm", "everglades", "medtech", "it", "itsales"];
 
-const SALARY_LABEL = "Salary & Payrolls";
+const SALARY_LABEL = "Salaries Expenses";
 
+// 5 per row, together with the "All Categories" button
 const STANDARD_CATEGORIES = [
+  "Revenue Deposits",
+  "Referrals Expenses",
   SALARY_LABEL,
+  "Products Expenses",
+  "General Expenses",
+  "Camp Expenses",
+  "Marketing Expenses",
+  "Travel Expenses",
   "Corpus Fund",
-  "Referrals & Deposits",
-  "Products & Innovation",
-  "General Operations",
-  "Camps & Events",
-  "Marketing & Promos",
-  "Travel & Hospitality",
-  "Miscellaneous",
 ];
 
 const CAPITAL_FILTER = "Capital";
@@ -156,7 +157,6 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
         end_date: override?.end_date ?? endDate,
         _t: Date.now(), // ✅ cache-buster
       };
-      if (searchTerm) params.search = searchTerm;
       if (typeFilter) params.entry_type = typeFilter;
       if (selectedCategory) params.category = selectedCategory;
 
@@ -177,7 +177,7 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
     } finally {
       setLoading(false);
     }
-  }, [apiBase, startDate, endDate, searchTerm, typeFilter, selectedCategory]);
+  }, [apiBase, startDate, endDate, typeFilter, selectedCategory]);
 
   useEffect(() => { fetchOptions(); }, [fetchOptions]);
   useEffect(() => { fetchData(); }, [fetchData]);
@@ -191,11 +191,16 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
   const capitalEntries = useMemo(() => entries.filter(e => e.entry_type === "Capital"), [entries]);
 
   const filteredEntries = useMemo(() => {
-    if (typeFilter === "Income") return incomeEntries;
-    if (typeFilter === "Expenses") return expenseEntries;
-    if (typeFilter === "Capital") return capitalEntries;
-    return entries;
-  }, [entries, typeFilter, incomeEntries, expenseEntries, capitalEntries]);
+    let list = entries;
+    if (typeFilter === "Income") list = incomeEntries;
+    else if (typeFilter === "Expenses") list = expenseEntries;
+    else if (typeFilter === "Capital") list = capitalEntries;
+
+    // Quick search matches the Account Manager only
+    const term = searchTerm.trim().toLowerCase();
+    if (!term) return list;
+    return list.filter((e) => (e.employee_name || "").toLowerCase().includes(term));
+  }, [entries, typeFilter, searchTerm, incomeEntries, expenseEntries, capitalEntries]);
 
   const totalEntries = filteredEntries.length;
   const totalPages = Math.max(1, Math.ceil(totalEntries / PAGE_SIZE));
@@ -403,7 +408,7 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
 
             <div className="card" style={{ marginBottom: 16 }}>
               <p className="section-title" style={{ marginBottom: 12 }}>Categories</p>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 10 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 10 }}>
                 <button
                   type="button"
                   className={`btn ${!selectedCategory && !typeFilter ? "btn-primary" : "btn-secondary"}`}
@@ -423,15 +428,6 @@ export default function FinanceDashboard({ department, title, roleColor, onCoppe
                     {cat}
                   </button>
                 ))}
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => { setSelectedCategory(null); setTypeFilter(""); }}
-                  style={{ ...categoryBtnStyle, gap: 6 }}
-                  title="Clear category filter"
-                >
-                  <RotateCcw size={14} /> Clear
-                </button>
               </div>
             </div>
 

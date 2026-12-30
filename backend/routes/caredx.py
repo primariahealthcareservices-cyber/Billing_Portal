@@ -323,15 +323,9 @@ def lab_entries():
         query = query.filter(CaredxLabEntry.payment_type == payment_type_filter)
 
     search = (request.args.get("search") or "").strip()
+    # Quick search matches the Account Manager (employee_name) only.
     if search:
-        like = f"%{search}%"
-        query = query.filter(
-            (CaredxLabEntry.patient_name.ilike(like))
-            | (CaredxLabEntry.test_name.ilike(like))
-            | (CaredxLabEntry.employee_name.ilike(like))
-            | (CaredxLabEntry.payment_type.ilike(like))
-            | (CaredxLabEntry.referral_payment_type.ilike(like))
-        )
+        query = query.filter(CaredxLabEntry.employee_name.ilike(f"%{search}%"))
 
     query = query.order_by(
         CaredxLabEntry.entry_date.desc(),
@@ -536,14 +530,9 @@ def expenses():
     query = _apply_date_filters(CaredxExpense.query, CaredxExpense.expense_date)
 
     search = (request.args.get("search") or "").strip()
+    # Quick search matches the Account Manager (employee_name) only.
     if search:
-        like = f"%{search}%"
-        query = query.filter(
-            (CaredxExpense.category.ilike(like))
-            | (CaredxExpense.remarks.ilike(like))
-            | (CaredxExpense.employee_name.ilike(like))
-            | (CaredxExpense.purpose.ilike(like))
-        )
+        query = query.filter(CaredxExpense.employee_name.ilike(f"%{search}%"))
 
     caredx_expenses = query.order_by(
         CaredxExpense.expense_date.desc(),
@@ -653,15 +642,9 @@ def list_salaries():
     query = _apply_date_filters(query, FinanceEntry.entry_date)
 
     search = (request.args.get("search") or "").strip()
+    # Quick search matches the Account Manager (employee_name) only.
     if search:
-        like = f"%{search}%"
-        query = query.filter(
-            or_(
-                FinanceEntry.employee_name.ilike(like),
-                FinanceEntry.generated_by.ilike(like),
-                FinanceEntry.remarks.ilike(like),
-            )
-        )
+        query = query.filter(FinanceEntry.employee_name.ilike(f"%{search}%"))
 
     rows = query.order_by(
         FinanceEntry.entry_date.desc(),
@@ -786,16 +769,9 @@ def capital():
         query = query.filter(FinanceEntry.entry_date <= end_date)
 
     search = (request.args.get("search") or "").strip()
+    # Quick search matches the Account Manager (employee_name) only.
     if search:
-        like = f"%{search}%"
-        query = query.filter(
-            or_(
-                FinanceEntry.client_name.ilike(like),
-                FinanceEntry.purpose.ilike(like),
-                FinanceEntry.remarks.ilike(like),
-                FinanceEntry.fund_category.ilike(like),
-            )
-        )
+        query = query.filter(FinanceEntry.employee_name.ilike(f"%{search}%"))
 
     capital_category = (request.args.get("capital_category") or "").strip()
     if capital_category in CAPITAL_CATEGORIES:

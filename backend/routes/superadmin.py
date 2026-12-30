@@ -3,14 +3,13 @@ import io
 from datetime import datetime, date
 from decimal import Decimal, InvalidOperation
 from flask import Blueprint, request, jsonify, send_file, current_app
-from sqlalchemy import func, or_, and_, not_, exists
+from sqlalchemy import func, or_, and_, not_
 from sqlalchemy import types as sqltypes
 from flask_jwt_extended import get_jwt_identity
 
 from models import (
     db, User, FinanceEntry, CaredxLabEntry, CaredxExpense,
     OrganizationAssignment,
-    Organization,
     SalesEnterpriseKPI, MedTechLedger, EvergladesLedger,
     ROLES, VALID_DEPARTMENTS, ENTRY_TYPES, DEPARTMENT_CONFIG,
     SALARY_CATEGORY, dept_label,
@@ -113,65 +112,17 @@ def _entry_dict(e):
     return d
 
 
-def _account_name_search_clauses(model, like):
-    """OR-clauses that match Account name for `model`:
-         • model.manual_apartment_name (free-text fallback the user typed), OR
-         • model.apartment_id → OrganizationAssignment → Organization.organization_name, OR
-         • model.apartment_id → OrganizationAssignment.primaria_account_manager
-    """
-    clauses = []
-    if hasattr(model, "manual_apartment_name"):
-        clauses.append(model.manual_apartment_name.ilike(like))
-    if hasattr(model, "apartment_id"):
-        clauses.append(
-            exists().where(and_(
-                OrganizationAssignment.id == model.apartment_id,
-                or_(
-                    OrganizationAssignment.organization.has(
-                        Organization.organization_name.ilike(like)
-                    ),
-                    OrganizationAssignment.primaria_account_manager.ilike(like),
-                ),
-            ))
-        )
-    return clauses
-
-
+# Quick search matches the Account Manager (employee_name) only.
 def _finance_search_clauses(like):
-    clauses = [
-        FinanceEntry.remarks.ilike(like),
-        FinanceEntry.generated_by.ilike(like),
-        FinanceEntry.client_name.ilike(like),
-        FinanceEntry.patient_name.ilike(like),
-        FinanceEntry.patient_place.ilike(like),
-        FinanceEntry.gst_number.ilike(like),
-        FinanceEntry.category.ilike(like),
-        FinanceEntry.employee_name.ilike(like),
-    ]
-    clauses.extend(_account_name_search_clauses(FinanceEntry, like))
-    return clauses
+    return [FinanceEntry.employee_name.ilike(like)]
 
 
 def _lab_search_clauses(like):
-    clauses = [
-        CaredxLabEntry.patient_name.ilike(like),
-        CaredxLabEntry.test_name.ilike(like),
-        CaredxLabEntry.employee_name.ilike(like),
-        CaredxLabEntry.referral_by.ilike(like),
-    ]
-    clauses.extend(_account_name_search_clauses(CaredxLabEntry, like))
-    return clauses
+    return [CaredxLabEntry.employee_name.ilike(like)]
 
 
 def _caredx_expense_search_clauses(like):
-    clauses = [
-        CaredxExpense.category.ilike(like),
-        CaredxExpense.remarks.ilike(like),
-    ]
-    if hasattr(CaredxExpense, "employee_name"):
-        clauses.append(CaredxExpense.employee_name.ilike(like))
-    clauses.extend(_account_name_search_clauses(CaredxExpense, like))
-    return clauses
+    return [CaredxExpense.employee_name.ilike(like)]
 
 
 @superadmin_bp.route("/roles", methods=["GET"])
@@ -254,7 +205,7 @@ def team_stats():
     return jsonify({"total_members": total_members, "by_role": by_role}), 200
 
 
-# ✅ UPDATED: /overview now accepts `search` (Account name / Account manager / etc.)
+# /overview accepts `search` (Account Manager only)
 @superadmin_bp.route("/overview", methods=["GET"])
 @role_required("SuperAdmin")
 def overview():
@@ -335,17 +286,12 @@ def overview():
         return exp_total + ref_total + other_labs_total + float(salary_query.scalar())
 
     def ledger_expenses(model, start_date, end_date):
+        # Ledger rows have no Account Manager, so a search never matches them.
+        if search_like:
+            return 0.0
         q = db.session.query(func.coalesce(func.sum(model.total_amount), 0))
         if start_date: q = q.filter(model.entry_date >= start_date)
         if end_date: q = q.filter(model.entry_date <= end_date)
-        if search_like:
-            ledger_clauses = []
-            if hasattr(model, "customer_name"):
-                ledger_clauses.append(model.customer_name.ilike(search_like))
-            if hasattr(model, "remarks"):
-                ledger_clauses.append(model.remarks.ilike(search_like))
-            if ledger_clauses:
-                q = q.filter(or_(*ledger_clauses))
         return float(q.scalar())
 
     by_department = []
@@ -445,17 +391,13 @@ def _get_ledger_dept_entries(dept):
     merged_finance = list(finance_entries) + list(posted_entries)
     merged_finance.sort(key=lambda e: (e.entry_date, e.id), reverse=True)
 
-    include_ledger = (category == "") or (category == "Ledger")
+    # Ledger rows have no Account Manager, so they are left out of a search
+    include_ledger = not search and category in ("", "Ledger")
     ledger_entries = []
     if include_ledger:
         ledger_query = Ledger.query
         if start_date: ledger_query = ledger_query.filter(Ledger.entry_date >= start_date)
         if end_date: ledger_query = ledger_query.filter(Ledger.entry_date <= end_date)
-        if search:
-            like = f"%{search}%"
-            ledger_query = ledger_query.filter(
-                or_(Ledger.customer_name.ilike(like), Ledger.remarks.ilike(like))
-            )
         ledger_entries = ledger_query.order_by(
             Ledger.entry_date.desc(), Ledger.id.desc()
         ).all()
@@ -529,16 +471,13 @@ def _get_ledger_dept_summary(dept):
         if like: posted_query = posted_query.filter(or_(*_finance_search_clauses(like)))
         posted_entries = posted_query.all()
 
-    include_ledger = (category == "") or (category == "Ledger")
+    # Ledger rows have no Account Manager, so they are left out of a search
+    include_ledger = not search and category in ("", "Ledger")
     ledger_entries = []
     if include_ledger:
         ledger_query = Ledger.query
         if start_date: ledger_query = ledger_query.filter(Ledger.entry_date >= start_date)
         if end_date: ledger_query = ledger_query.filter(Ledger.entry_date <= end_date)
-        if like:
-            ledger_query = ledger_query.filter(
-                or_(Ledger.customer_name.ilike(like), Ledger.remarks.ilike(like))
-            )
         ledger_entries = ledger_query.all()
 
     all_items = []

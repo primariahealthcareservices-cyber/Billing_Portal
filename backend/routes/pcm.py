@@ -4,7 +4,6 @@ import json
 from datetime import datetime, date
 from flask import Blueprint, request, jsonify, send_file
 from flask_jwt_extended import get_jwt_identity
-from sqlalchemy import or_
 
 from models import db, FinanceEntry, ENTRY_TYPES, DEPARTMENT_CONFIG, SALARY_CATEGORY, OrganizationAssignment
 from utils import role_required
@@ -236,17 +235,8 @@ def list_entries():
     search = request.args.get("search")
     if search:
         like = f"%{search}%"
-        combined_query = combined_query.filter(
-            or_(
-                FinanceEntry.remarks.ilike(like),
-                FinanceEntry.patient_name.ilike(like),
-                FinanceEntry.patient_place.ilike(like),
-                FinanceEntry.category.ilike(like),
-                FinanceEntry.employee_name.ilike(like),
-                FinanceEntry.client_name.ilike(like),
-                FinanceEntry.manual_apartment_name.ilike(like),
-            )
-        )
+        # Quick search matches the Account Manager only
+        combined_query = combined_query.filter(FinanceEntry.employee_name.ilike(like))
 
     combined_query = combined_query.order_by(FinanceEntry.entry_date.desc(), FinanceEntry.id.desc())
     return jsonify({"entries": [e.to_dict() for e in combined_query.all()]}), 200
@@ -310,7 +300,8 @@ def update_entry(entry_id):
 
     if "entry_type" in data and data["entry_type"] in ENTRY_TYPES: entry.entry_type = data["entry_type"]
     if "category" in data:
-        if data["category"] not in allowed_categories:
+        # An entry may keep the category it already has (e.g. old "Miscellaneous")
+        if data["category"] != entry.category and data["category"] not in allowed_categories:
             errors.append(f"category must be one of: {', '.join(allowed_categories)}.")
         else:
             entry.category = data["category"]
@@ -424,3 +415,5 @@ def import_entries():
         rows, errors = parse_finance_entries_workbook(file.stream, CONFIG, ENTRY_TYPES, CONFIG["categories"])
     except Exception:
         return jsonify({"message": "Could not read the uploaded file. Make sure it's a valid .xlsx."}), 400
+
+    # >>> KEEP THE REST OF YOUR ORIGINAL pcm.py FROM THIS POINT <<<

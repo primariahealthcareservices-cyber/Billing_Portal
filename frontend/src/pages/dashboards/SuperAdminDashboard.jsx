@@ -57,7 +57,7 @@ const SUB_DEPT_TO_MAIN = {
   "Research Development": "ResearchDevelopment",
 };
 
-const SALARY_LABEL = "Salary & Payrolls";
+const SALARY_LABEL = "Salaries Expenses";
 const ADMIN_DEPT_KEY = "Adminstrationfunctionalunit";
 const CORPUS_FUND_LABEL = "Corpus Fund";
 
@@ -75,10 +75,10 @@ const DEPT_LABELS = {
   SalesEnterprise: "Sales Enterprise",
 };
 
+// Corpus Fund has its own button, placed after these
 const STANDARD_CATEGORIES = [
-  SALARY_LABEL, "Referrals & Deposits", "Products & Innovation",
-  "General Operations", "Camps & Events", "Marketing & Promos",
-  "Travel & Hospitality", "Miscellaneous",
+  "Revenue Deposits", "Referrals Expenses", SALARY_LABEL, "Products Expenses",
+  "General Expenses", "Camp Expenses", "Marketing Expenses", "Travel Expenses",
 ];
 
 const KPI_DISPLAY_NAMES = {
@@ -101,14 +101,14 @@ const PIE_COLORS = ["#2f5dd4", "#16a34a", "#d97706", "#8b5cf6", "#dc2626", "#0ea
 const CATEGORY_FETCH_LIMIT = 1000;
 
 const CATEGORY_ALIASES = {
-  "Salary & Payrolls": ["salary", "salaries", "payroll", "payrolls", "wage", "wages", "staff cost", "stipend"],
-  "Referrals & Deposits": ["referral", "referrals", "deposit", "deposits", "commission"],
-  "Products & Innovation": ["product", "products", "innovation", "r and d", "research"],
-  "General Operations": ["general", "operation", "operations", "operational", "rent", "utilities", "office", "admin"],
-  "Camps & Events": ["camp", "camps", "event", "events"],
-  "Marketing & Promos": ["marketing", "promo", "promos", "promotion", "promotions", "advertis"],
-  "Travel & Hospitality": ["travel", "hospitality", "accommodation", "hotel", "transport"],
-  "Miscellaneous": ["miscellaneous", "misc", "other", "others"],
+  "Revenue Deposits": ["revenue deposit"],
+  "Salaries Expenses": ["salary", "salaries", "payroll", "payrolls", "wage", "wages", "staff cost", "stipend"],
+  "Referrals Expenses": ["referral", "referrals", "deposit", "deposits", "commission"],
+  "Products Expenses": ["product", "products", "innovation", "r and d", "research"],
+  "General Expenses": ["general", "operation", "operations", "operational", "rent", "utilities", "office", "admin"],
+  "Camp Expenses": ["camp", "camps", "event", "events"],
+  "Marketing Expenses": ["marketing", "promo", "promos", "promotion", "promotions", "advertis"],
+  "Travel Expenses": ["travel", "hospitality", "accommodation", "hotel", "transport"],
 };
 
 const categoryBtnStyle = {
@@ -228,10 +228,6 @@ const entryMatchesCategory = (e, selected) => {
   if (selected === CORPUS_FUND_LABEL) return isCorpusEntry(e);
   const resolved = getEntryCategory(e);
   if (resolved) return resolved === selected;
-  if (selected === "Miscellaneous") {
-    const kind = getEntryKind(e);
-    return kind !== "capital" && kind !== "corpusfund";
-  }
   return false;
 };
 
@@ -678,7 +674,6 @@ export default function SuperAdminDashboard() {
   const showClientNameCol = !isSalaryCategory && !isAdminView;
 
   const showCapitalButton = isCorporateView;
-  const showClearButton = isCorporateView;
   const showCorpusFundButton = activeDept !== "overview" && activeDept !== "SalesEnterprise";
 
   const sortedDepartments = React.useMemo(() => {
@@ -708,7 +703,7 @@ export default function SuperAdminDashboard() {
   const visibleCaredxLabEntries = React.useMemo(() => {
     if (dataView === "expenses" || dataView === "capital" || dataView === "corpusfund") return [];
     if (!selectedCategory) return caredxLabEntries;
-    if (selectedCategory === "Referrals & Deposits") return caredxLabEntries;
+    if (selectedCategory === "Referrals Expenses") return caredxLabEntries;
     return [];
   }, [caredxLabEntries, dataView, selectedCategory]);
 
@@ -726,7 +721,7 @@ export default function SuperAdminDashboard() {
     let income = 0, expenses = 0;
     if (activeDept === "Caredx") {
       income = visibleCaredxLabEntries.reduce((s, e) => s + entryAmount(e), 0);
-      const includeReferral = !selectedCategory || selectedCategory === "Referrals & Deposits";
+      const includeReferral = !selectedCategory || selectedCategory === "Referrals Expenses";
       const referralTotal = includeReferral
         ? caredxLabEntries.reduce((s, e) => s + Number(e.referral_amount || 0), 0)
         : 0;
@@ -748,7 +743,7 @@ export default function SuperAdminDashboard() {
     };
   }, [deptSummary, selectedCategory, activeDept, visibleCaredxLabEntries, visibleCaredxExpenses, caredxLabEntries, filteredDeptEntries]);
 
-  // Amount per category for the searched Account Manager / Account Name
+  // Amount per category for the searched Account Manager
   const categoryTotals = React.useMemo(() => {
     if (!searchTerm || !deptSummary) return null;
     const totals = {};
@@ -758,7 +753,7 @@ export default function SuperAdminDashboard() {
     };
     if (activeDept === "Caredx") {
       caredxExpenses.forEach((e) => add(getEntryCategory(e), entryAmount(e)));
-      caredxLabEntries.forEach((e) => add("Referrals & Deposits", e.referral_amount));
+      caredxLabEntries.forEach((e) => add("Referrals Expenses", e.referral_amount));
     } else {
       (deptSummary.category_breakdown || []).forEach((c) => add(c.category, c.amount));
     }
@@ -776,7 +771,7 @@ export default function SuperAdminDashboard() {
     if (categoryPanelOptions.length === 0) return null;
     const gridStyle = {
       display: "grid",
-      gridTemplateColumns: `repeat(${isCorporateView ? 6 : 5}, minmax(0, 1fr))`,
+      gridTemplateColumns: `repeat(5, minmax(0, 1fr))`,
       gap: 10,
     };
     const allActive = !selectedCategory && dataView !== "capital" && dataView !== "corpusfund";
@@ -807,11 +802,6 @@ export default function SuperAdminDashboard() {
             <button type="button" onClick={handleCapitalFilterSelect}
               style={dataView === "capital" ? categoryBtnActiveStyle : categoryBtnStyle}
               title="Show Capital entries only">Capital</button>
-          )}
-          {showClearButton && (
-            <button type="button" onClick={handleAllCategories} style={categoryBtnStyle} title="Clear category filter">
-              <RotateCcw size={14} style={{ marginRight: 6 }} /> Clear
-            </button>
           )}
         </div>
       </div>
@@ -1032,7 +1022,7 @@ export default function SuperAdminDashboard() {
                 <input
                   className="form-control"
                   style={{ paddingLeft: 32 }}
-                  placeholder="Search account name, account manager, patient, description, purpose..."
+                  placeholder="Search by account manager..."
                   value={draftSearchTerm}
                   onChange={(e) => setDraftSearchTerm(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") handleApplyFilters(); }}
@@ -1378,7 +1368,7 @@ export default function SuperAdminDashboard() {
                     return (
                       <div style={{ marginBottom: 24 }}>
                         <p className="section-title" style={{ marginBottom: 12 }}>
-                          Salary &amp; Payrolls
+                          Salaries Expenses
                           <span style={{ fontSize: 13, color: "#9ca3af", marginLeft: 8, fontWeight: 400 }}>— {selectedCategory}</span>
                         </p>
                         {salaryRows.length === 0 ? (

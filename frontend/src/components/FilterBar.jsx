@@ -144,13 +144,13 @@ export default function FilterBar({
 
       {onSearchChange && (
         <div className="form-group form-group--grow">
-          <label className="form-label">Search</label>
+          <label className="form-label">Quick Search</label>
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => onSearchChange(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && onApply) onApply(); }}
-            placeholder="Search by employee or remarks"
+            placeholder="Search by account manager"
             className="form-control"
           />
         </div>
