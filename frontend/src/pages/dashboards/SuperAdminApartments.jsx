@@ -166,6 +166,7 @@ export default function SuperAdminApartments({ onBack }) {
                   <th>Department</th>
                   <th>Account Name</th>
                   <th>Type</th>
+                  <th>Year</th>
                   <th>Address</th>
                   <th>Primaria Account Manager</th>
                   <th>Transaction Owner</th>
@@ -178,6 +179,7 @@ export default function SuperAdminApartments({ onBack }) {
                     <td style={{ fontWeight: 600 }}>{apt.department_type || "—"}</td>
                     <td>{apt.organization_name}</td>
                     <td>{apt.organization_type || "—"}</td>
+                    <td>{apt.year || "—"}</td>
                     <td>
                       {[apt.address, apt.city, apt.state].filter(Boolean).join(", ") || "—"}
                     </td>

@@ -121,7 +121,7 @@ const renderPaymentBadge = (pt) => {
 export default function FinanceTable({
   entries = [], onView, onEdit, onDelete,
   showEmployeeName = true, showClientName = true,
-  currentDepartment, administrationView = false,
+  currentDepartment, administrationView = false, showMargin = false,
 }) {
   const deptKey = String(currentDepartment || "").toLowerCase().replace(/\s/g, "");
   const isLabLayout = LAB_LAYOUT_DEPTS.includes(deptKey);
@@ -166,6 +166,7 @@ export default function FinanceTable({
           <th>Account Manager</th>
           <th>Ref Name</th>
           <th className="text-right">Ref Fees Paid</th>
+          {showMargin && <th className="text-right">Margin</th>}
           <th>Ref Fees Type</th>
           <th style={{ minWidth: remarkCellStyle.minWidth }}>Comments</th>
           <th className="text-right">Actions</th>
@@ -203,6 +204,7 @@ export default function FinanceTable({
           <th>Payment Type</th>
           <th>Ref Name</th>
           <th className="text-right">Ref Fees Paid</th>
+          {showMargin && <th className="text-right">Margin</th>}
           <th>Ref Fees Type</th>
           <th className="text-right">Salary</th>
           <th className="text-right">Allowance</th>
@@ -241,6 +243,15 @@ export default function FinanceTable({
     const salaryAmt = salary ? entry.salary_amount : null;
     const allowanceAmt = salary ? entry.allowance_amount : null;
     const accountNameVal = getAccountName(entry, accountNames);
+
+    // Margin = Amount - Ref Fees Paid. Salary and Corpus Fund rows have no margin.
+    const marginCell = (amount, refFees) => showMargin && (
+      <td className="text-right" style={{ fontWeight: 600 }}>
+        {salary || isCorpusEntry(entry)
+          ? "—"
+          : formatCurrency(Number(amount || 0) - Number(refFees || 0))}
+      </td>
+    );
 
     const actionsCell = (
       <td className="text-right" style={{ whiteSpace: "nowrap" }}>
@@ -295,6 +306,7 @@ export default function FinanceTable({
           <td className="text-right">
             {referralAmount != null ? formatCurrency(referralAmount) : "—"}
           </td>
+          {marginCell(entry.amount ?? entry.total_amount_paid ?? entry.total_amount, referralAmount)}
           <td>{renderPaymentBadge(referralPaymentType)}</td>
           <td style={remarkCellStyle}>
             <RemarkCell text={entry.remarks || entry.expense_details || ""} />
@@ -343,6 +355,7 @@ export default function FinanceTable({
           <td className="text-right">
             {referralAmountVal != null ? formatCurrency(referralAmountVal) : "—"}
           </td>
+          {marginCell(entry.amount, referralAmountVal)}
           <td>{renderPaymentBadge(referralPaymentTypeVal)}</td>
           <td className="text-right">
             {salary && salaryAmt != null ? formatCurrency(salaryAmt) : "—"}

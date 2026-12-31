@@ -1313,6 +1313,8 @@ def list_apartments():
             "id": assignment.id,
             "organization_name": org.organization_name or "—",
             "organization_type": org.organization_type or "—",
+            # Year the organization was registered
+            "year": assignment.created_at.year if assignment.created_at else None,
             "address": org.address or "—",
             "city": org.city or "—",
             "state": org.state or "—",

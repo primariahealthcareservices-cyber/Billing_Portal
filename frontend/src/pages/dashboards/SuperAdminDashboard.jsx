@@ -1324,8 +1324,9 @@ export default function SuperAdminDashboard() {
                             <th>Account Name</th>
                             <th>Account Manager</th>
                             <th>Ref Name</th>
-<th className="text-right">Ref Fees Paid</th>
-<th>Ref Fees Type</th>
+                            <th className="text-right">Ref Fees Paid</th>
+                            <th className="text-right">Margin</th>
+                            <th>Ref Fees Type</th>
                             <th style={{ minWidth: remarkCellStyle.minWidth }}>Comments</th>
                             <th className="text-right">Actions</th>
                           </tr>
@@ -1342,6 +1343,7 @@ export default function SuperAdminDashboard() {
                               <td>{e.employee_name || "—"}</td>
                               <td>{e.referral_by || "—"}</td>
                               <td className="text-right">{formatCurrency(e.referral_amount)}</td>
+                              <td className="text-right" style={{ fontWeight: 600 }}>{formatCurrency(Number(e.total_amount_paid || 0) - Number(e.referral_amount || 0))}</td>
                               <td>{renderPaymentBadge(e.referral_payment_type)}</td>
                               <td style={remarkCellStyle}><RemarkCell text={e.expense_details || ""} /></td>
                               <td className="text-right" style={{ whiteSpace: "nowrap" }}>
@@ -1439,6 +1441,7 @@ export default function SuperAdminDashboard() {
                           <FinanceTable
                             entries={expenseRows}
                             currentDepartment="Caredx"
+                            showMargin
                             onView={(e) =>
                               setViewEntry({
                                 type: isCorpusEntry(e) || isSalaryEntry(e) ? "finance" : "expense",
@@ -1479,6 +1482,7 @@ export default function SuperAdminDashboard() {
                   <FinanceTable
                     entries={filteredDeptEntries.map(withExecLabel)}
                     currentDepartment={activeDept}
+                    showMargin
                     administrationView={isAdminView}
                     showEmployeeName={showEmployeeNameCol}
                     showClientName={showClientNameCol}
