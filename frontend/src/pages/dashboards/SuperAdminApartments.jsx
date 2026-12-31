@@ -7,6 +7,7 @@ import Navbar from "../../components/Navbar.jsx";
 
 const DEPT_FILTER_OPTIONS = ["Care Dx", "MedTech", "PCM", "Pharmacy", "IT Services"];
 const PER_PAGE = 20;
+const FIRST_YEAR = 2024;
 
 export default function SuperAdminApartments({ onBack }) {
   const [apartments, setApartments] = useState([]);
@@ -14,6 +15,7 @@ export default function SuperAdminApartments({ onBack }) {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [deptFilter, setDeptFilter] = useState("");
+  const [yearFilter, setYearFilter] = useState("");
   const [page, setPage] = useState(1);
 
   const fetchApartments = async () => {
@@ -38,7 +40,15 @@ export default function SuperAdminApartments({ onBack }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deptFilter]);
 
+  // FIRST_YEAR up to next year, plus any other year found in the data
+  const lastYear = new Date().getFullYear() + 1;
+  const yearOptions = [...new Set([
+    ...Array.from({ length: lastYear - FIRST_YEAR + 1 }, (_, i) => FIRST_YEAR + i),
+    ...apartments.map((a) => a.year).filter(Boolean),
+  ])].sort((a, b) => a - b);
+
   const filteredApartments = apartments.filter((a) => {
+    if (yearFilter && String(a.year) !== yearFilter) return false;
     if (!searchTerm) return true;
     const term = searchTerm.toLowerCase();
     return (
@@ -142,6 +152,18 @@ export default function SuperAdminApartments({ onBack }) {
               <option key={d} value={d}>{d}</option>
             ))}
           </select>
+          <select
+            value={yearFilter}
+            onChange={(e) => { setYearFilter(e.target.value); setPage(1); }}
+            className="form-control"
+            style={{ maxWidth: 140 }}
+            aria-label="Filter by year"
+          >
+            <option value="">All Years</option>
+            {yearOptions.map((y) => (
+              <option key={y} value={String(y)}>{y}</option>
+            ))}
+          </select>
         </div>
 
         {/* ✅ COUNT DISPLAY */}
@@ -149,6 +171,7 @@ export default function SuperAdminApartments({ onBack }) {
           <div style={{ marginBottom: 16, fontSize: 13, color: "#6b7280", paddingLeft: 4 }}>
             Showing <strong>{filteredApartments.length ? `${firstIndex + 1}–${firstIndex + pageRows.length}` : 0}</strong> of <strong>{filteredApartments.length}</strong> organization{filteredApartments.length !== 1 ? "s" : ""}
             {searchTerm && ` (filtered by "${searchTerm}")`}
+            {yearFilter && ` in ${yearFilter}`}
           </div>
         )}
 
